@@ -85,15 +85,18 @@ git sparse-checkout set skills/interactive-ui-preview
 
 ```text
 Skill-Collection/
-├── AGENTS.md              # 供所有 AI Agent 进仓自动读取的强制准则入口
+├── .github/workflows/validate.yml  # 自动质检：校验 frontmatter、脚本语法与 README 索引同步
+├── AGENTS.md                       # 供主流 AI Agent 进仓自动读取的强制准则入口
+├── CLAUDE.md                       # 指向 @AGENTS.md，兼容原生 Claude Code
+├── LICENSE                         # MIT 开源协议
 ├── .gitattributes
 ├── .gitignore
 ├── README.md
 └── skills/
     └── <skill-name>/
-        ├── SKILL.md       # 必需：包含 YAML frontmatter (name, description) 与执行步骤
-        ├── references/    # 可选：较长的参考手册（按需渐进加载）
-        └── scripts/       # 可选：配套辅助脚本
+        ├── SKILL.md                # 必需：包含 YAML frontmatter (name, description) 与执行步骤
+        ├── references/             # 可选：较长的参考手册（按需渐进加载）
+        └── scripts/                # 可选：配套辅助脚本
 ```
 
 ---
@@ -107,7 +110,9 @@ Skill-Collection/
 2. **公私仓库严格分流**：本仓库为 **Public 公开通用库**，只收纳可复用、脱敏、合规的通用工作流或通用工具技能；涉及个人隐私、公司内部业务、特定私有脚本或不宜公开的内容，一律放进私密仓库，严禁混入本仓。
 3. **破坏性操作先确认**：删除 Skill、重写 Git 历史、`git push --force` 均属于高风险操作，动手前必须向用户说明影响范围并取得明确确认。
 4. **配套脚本先自检再提交**：凡在 `scripts/` 中新增或修改脚本，提交前必须完成语法校验（如 `python -m py_compile` / `node --check`）与 `--help` 冒烟测试，并清理 `__pycache__/` 等缓存文件。
-5. **敏感/下架内容「彻底抹除」原则**：若某文件或 Skill 因包含敏感信息、误提交凭据或不宜公开而需要从本公开库移除，**绝不能只做一次普通 `git rm` 提交就结束**（普通删除仍会完整保留在旧 commit 历史中，任何人都能浏览并复原）。经用户确认后，必须执行历史重写将其从整个 Git 历史中彻底清除，清理本地 reflog/不可达对象（`git reflog expire --expire=now --all && git gc --prune=now --aggressive`），并用 `git log --all --stat -- <path>` 与全历史对象检索确认 **0 残留** 后再 `git push --force` 覆盖远端。
+5. **敏感/下架内容「彻底抹除」原则**：若某文件或 Skill 因包含敏感信息、误提交凭据或不宜公开而需要从本公开库移除，**绝不能只做一次普通 `git rm` 提交就结束**（普通删除仍会完整保留在旧 commit 历史中，任何人都能浏览并复原）。经用户确认后，必须执行历史重写将其从整个 Git 历史中彻底清除：
+   - 当仓库已有较多有价值的正常提交历史时，**优先使用 `git filter-repo --invert-paths --path <path>`**（或交互式 `git rebase`）精准切除目标路径，完整保留其他提交记录，不要无脑压平整个仓库历史；仅在全新初期仓库才可采用孤儿分支重建单次初始提交。
+   - 重写后执行本地清理（`git reflog expire --expire=now --all && git gc --prune=now --aggressive`），强推覆盖远端（`git push --force`），再用 `git rev-list --all --objects` 与 `git log --all --stat -- <path>` 验证 **0 残留**。
 
 ### 1. 命名与结构要求
 - **目录与名称一致**：目录名必须位于 `skills/<skill-name>/`，采用**小写英文 + 连字符**（kebab-case，例如 `interactive-ui-preview`），且与 `SKILL.md` 顶部 YAML frontmatter 中的 `name` 字段完全一致。

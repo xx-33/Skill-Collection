@@ -1,0 +1,89 @@
+name: Validate Skills
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate skill metadata, Python scripts, and README index
+        run: |
+          python - <<'PY'
+          import py_compile
+          import re
+          import sys
+          from pathlib import Path
+
+          root = Path(".")
+          skills_dir = root / "skills"
+          readme = (root / "README.md").read_text(encoding="utf-8")
+          errors = []
+
+          if not skills_dir.is_dir():
+              sys.exit("Missing skills/ directory")
+
+          skill_dirs = sorted([d for d in skills_dir.iterdir() if d.is_dir()])
+          if not skill_dirs:
+              errors.append("No skill directories found under skills/")
+
+          for d in skill_dirs:
+              if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", d.name):
+                  errors.append(f"Invalid kebab-case skill folder name: {d.name}")
+
+              skill_md = d / "SKILL.md"
+              if not skill_md.is_file():
+                  errors.append(f"Missing SKILL.md in {d}")
+                  continue
+
+              text = skill_md.read_text(encoding="utf-8")
+              m = re.match(r"\A---\r?\n(.*?)\r?\n---", text, flags=re.S)
+              if not m:
+                  errors.append(f"Missing YAML frontmatter in {skill_md}")
+                  continue
+
+              fm = m.group(1)
+              nm = re.search(r"^name:\s*['\"]?([^'\"\r\n]+?)['\"]?\s*$", fm, flags=re.M)
+              if not nm:
+                  errors.append(f"Missing frontmatter 'name' in {skill_md}")
+              elif nm.group(1).strip() != d.name:
+                  errors.append(
+                      f"Frontmatter name '{nm.group(1).strip()}' != folder name '{d.name}' in {skill_md}"
+                  )
+
+              if not re.search(r"^description:\s*\S+", fm, flags=re.M):
+                  errors.append(f"Missing or empty frontmatter 'description' in {skill_md}")
+
+              expected_link = f"./skills/{d.name}/SKILL.md"
+              if expected_link not in readme:
+                  errors.append(f"Skill '{d.name}' is not listed in README.md ({expected_link})")
+
+              for pyf in d.rglob("*.py"):
+                  try:
+                      py_compile.compile(str(pyf), doraise=True)
+                  except Exception as e:
+                      errors.append(f"Python syntax error in {pyf}: {e}")
+
+          for linked in re.findall(r"\(\./skills/([^/]+)/SKILL\.md\)", readme):
+              if not (skills_dir / linked / "SKILL.md").is_file():
+                  errors.append(f"Broken README.md skill link: ./skills/{linked}/SKILL.md")
+
+          if errors:
+              print("VALIDATION FAILED:")
+              for err in errors:
+                  print(f"  - {err}")
+              sys.exit(1)
+
+          print(f"VALIDATION PASSED: {len(skill_dirs)} skills verified cleanly.")
+          PY
