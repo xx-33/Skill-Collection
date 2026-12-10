@@ -1,5 +1,6 @@
 ---
 name: repo-onboarding-guide
+version: 1.0.0
 description: >-
   Zero-mutation reconnaissance and plain-language onboarding guide for an
   unfamiliar GitHub repository, archive (.zip/.tar.gz), or handed-off codebase.

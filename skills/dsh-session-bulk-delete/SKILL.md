@@ -1,5 +1,6 @@
 ---
 name: dsh-session-bulk-delete
+version: 1.0.0
 description: >-
   为 DeepSeek Harness（dsh，Electron + Cordis 插件架构）补齐「真正删除会话」和「批量删除会话」的完整方法：
   Host 端本地删除路由、会话右键菜单、工作区/会话右键跳转、侧栏「会话管理」面板（分组、搜索、筛选、多选、

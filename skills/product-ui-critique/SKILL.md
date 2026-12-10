@@ -1,5 +1,6 @@
 ---
 name: product-ui-critique
+version: 1.0.0
 description: >-
   Read-only, structured product, UI layout, typography, color, and interaction
   design review. Use this skill whenever the user shares screenshots, UI source

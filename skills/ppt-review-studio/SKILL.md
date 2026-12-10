@@ -1,5 +1,6 @@
 ---
 name: ppt-review-studio
+version: 1.0.0
 description: >-
   End-to-end presentation creation, real slide rendering, and interactive
   slide-by-slide review workflow. Use this skill whenever the user wants to

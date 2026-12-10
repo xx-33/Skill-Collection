@@ -1,5 +1,6 @@
 ---
 name: safe-git-sync
+version: 1.0.0
 description: >-
   Bidirectional safe Git synchronization covering both safe pull (preserving
   local uncommitted environment config files when remote modifies or blanks

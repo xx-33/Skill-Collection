@@ -1,5 +1,6 @@
 ---
 name: interactive-ui-preview
+version: 1.0.0
 description: >-
   Prototype-first UI rendering and interaction workflow across any platform
   (Web, Android, iOS, Desktop, Mini-Program). Use this skill whenever a task

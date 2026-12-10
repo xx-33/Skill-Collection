@@ -1,5 +1,6 @@
 ---
 name: work-style-task-execution
+version: 1.0.0
 description: >-
   Personal work style and task execution discipline for substantive tasks
   (reading/editing files, running commands, calling APIs, system operations).

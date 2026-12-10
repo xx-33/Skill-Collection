@@ -87,6 +87,7 @@ git sparse-checkout set skills/interactive-ui-preview
 Skill-Collection/
 ├── .github/workflows/validate.yml  # 自动质检：校验 frontmatter、脚本语法与 README 索引同步
 ├── AGENTS.md                       # 供主流 AI Agent 进仓自动读取的强制准则入口
+├── CHANGELOG.md                    # Skill 版本与重要改动记录（多机 pull 一眼看变化）
 ├── CLAUDE.md                       # 指向 @AGENTS.md，兼容原生 Claude Code
 ├── LICENSE                         # CC BY-NC-SA 4.0 协议（个人免费使用，禁止商用）
 ├── .gitattributes
@@ -116,13 +117,14 @@ Skill-Collection/
 
 ### 1. 命名与结构要求
 - **目录与名称一致**：目录名必须位于 `skills/<skill-name>/`，采用**小写英文 + 连字符**（kebab-case，例如 `interactive-ui-preview`），且与 `SKILL.md` 顶部 YAML frontmatter 中的 `name` 字段完全一致。
-- **必需 Frontmatter**：每个 `SKILL.md` 必须以规范的 YAML frontmatter 开头，包含 `name` 与 `description`（`description` 需清晰说明**做什么**、**何时触发**、**何时跳过**，便于 Agent 准确按需加载）。
+- **必需 Frontmatter**：每个 `SKILL.md` 必须以规范的 YAML frontmatter 开头，包含 `name`、`version`（语义化版本号，如 `1.0.0`）与 `description`（`description` 需清晰说明**做什么**、**何时触发**、**何时跳过**，便于 Agent 准确按需加载）。
 - **保持通用与精炼**：新 Skill 须具备明确可复现的步骤或实用脚本（宁缺毋滥，不塞两三句常识水货）；特定工具专项归入「特定工具专项」分组；超长参考资料拆分至 `references/` 子目录，保持主 `SKILL.md` 简洁。
 
 ### 2. 同步更新清单
 每次改动 Skill 后，**提交前必须同步完成**：
-1. 更新本文件顶部对应分类的 **Skills 目录** 表格（新增行 / 更新说明 / 移除已删除项），确保相对链接有效并同步顶部总数量。
-2. 检查未引入多余的临时文件、构建产物、系统垃圾文件（如 `.DS_Store`、`Thumbs.db`、`__pycache__/`）或无关修改。
+1. 递增对应 `SKILL.md` 的 `version:`，并在 [CHANGELOG.md](./CHANGELOG.md) 追加一条简短变更记录。
+2. 更新本文件顶部对应分类的 **Skills 目录** 表格（新增行 / 更新说明 / 移除已删除项），确保相对链接有效并同步顶部总数量。
+3. 检查未引入多余的临时文件、构建产物、系统垃圾文件（如 `.DS_Store`、`Thumbs.db`、`__pycache__/`）或无关修改。
 
 ### 3. Git Commit Message 规范（Conventional Commits）
 提交信息统一使用英文前缀 + 清晰摘要，格式为 `<type>(<scope>): <subject>`：
@@ -137,7 +139,7 @@ Skill-Collection/
 
 ### 4. 安全与脱敏红线（严格禁止）
 - **严禁提交任何敏感信息**：包括但不限于 API Key、Token、密码、个人真实手机号/邮箱/家庭住址、公司内网域名/IP 与专有业务数据。
-- **严禁暴露真实身份作为 Git Author**：向本仓库提交前，务必先为本仓库设置局部匿名提交身份（`git config user.name "xx-33"` 与 `git config user.email "xx-33@users.noreply.github.com"`），禁止使用个人真实姓名或公司邮箱。
+- **严禁暴露真实身份作为 Git Author**：向本仓库提交前，务必先为本仓库设置局部匿名提交身份（`git config user.name "xx-33"` 与 `git config user.email "223436141+xx-33@users.noreply.github.com"`），禁止使用个人真实姓名或公司邮箱。
 - 示例与占位符统一使用泛化名称（如 `your-username`、`example-project`、`https://api.example.com`）。
 - 推送前必须执行 `git status`、`git diff`、`git log -1`，并运行 `python skills/safe-git-sync/scripts/pre_push_check.py --repo . --public` 确认 `PASS` 后再 `git push`。
 

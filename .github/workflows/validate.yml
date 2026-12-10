@@ -18,7 +18,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Validate skill metadata, Python scripts, and README index
+      - name: Validate skill metadata, Python syntax, and README index
         run: |
           python - <<'PY'
           import py_compile
@@ -62,6 +62,10 @@ jobs:
                       f"Frontmatter name '{nm.group(1).strip()}' != folder name '{d.name}' in {skill_md}"
                   )
 
+              vm = re.search(r"^version:\s*['\"]?(\d+\.\d+\.\d+)['\"]?\s*$", fm, flags=re.M)
+              if not vm:
+                  errors.append(f"Missing or invalid semver 'version' (x.y.z) in {skill_md}")
+
               if not re.search(r"^description:\s*\S+", fm, flags=re.M):
                   errors.append(f"Missing or empty frontmatter 'description' in {skill_md}")
 
@@ -80,10 +84,105 @@ jobs:
                   errors.append(f"Broken README.md skill link: ./skills/{linked}/SKILL.md")
 
           if errors:
-              print("VALIDATION FAILED:")
+              print("METADATA VALIDATION FAILED:")
               for err in errors:
                   print(f"  - {err}")
               sys.exit(1)
 
-          print(f"VALIDATION PASSED: {len(skill_dirs)} skills verified cleanly.")
+          print(f"METADATA VALIDATION PASSED: {len(skill_dirs)} skills verified cleanly.")
+          PY
+
+      - name: Functional regression tests for security and helper scripts
+        run: |
+          python - <<'PY'
+          import base64
+          import json
+          import subprocess
+          import sys
+          import tempfile
+          from pathlib import Path
+
+          py = sys.executable
+          repo_root = Path(".").resolve()
+          pre_push = repo_root / "skills/safe-git-sync/scripts/pre_push_check.py"
+          extractor = repo_root / "skills/cross-agent-handoff/scripts/extract_recent_sessions.py"
+          studio = repo_root / "skills/ppt-review-studio/scripts/build_preview_studio.py"
+
+          def run(cmd, cwd=None):
+              return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+
+          with tempfile.TemporaryDirectory() as td:
+              tmp = Path(td)
+
+              # --- 1. Regression tests for pre_push_check.py ---
+              rdir = tmp / "fake_repo"
+              rdir.mkdir()
+              assert run(["git", "init"], cwd=rdir).returncode == 0
+              assert run(["git", "config", "user.name", "tester"], cwd=rdir).returncode == 0
+              assert run(["git", "config", "user.email", "12345+tester@users.noreply.github.com"], cwd=rdir).returncode == 0
+
+              # 1a) Clean staged file must PASS (exit 0)
+              (rdir / "hello.md").write_text("# Clean doc\n", encoding="utf-8")
+              assert run(["git", "add", "hello.md"], cwd=rdir).returncode == 0
+              p_clean = run([py, str(pre_push), "--repo", str(rdir), "--public"])
+              assert p_clean.returncode == 0, f"Expected PASS, got {p_clean.returncode}: {p_clean.stdout} {p_clean.stderr}"
+
+              # 1b) Staged fake API key must BLOCK (exit 2)
+              fake_key = "sk-" + "TestKey1234567890abcd"
+              (rdir / "leak.txt").write_text(f"token = {fake_key}\n", encoding="utf-8")
+              assert run(["git", "add", "leak.txt"], cwd=rdir).returncode == 0
+              p_key = run([py, str(pre_push), "--repo", str(rdir), "--public"])
+              assert p_key.returncode == 2 and "API key" in p_key.stdout, f"Failed to block fake key: {p_key.stdout}"
+              assert run(["git", "reset", "HEAD", "--", "leak.txt"], cwd=rdir).returncode == 0
+
+              # 1c) Staged .env file must BLOCK (exit 2)
+              (rdir / ".env").write_text("MODE=dev\n", encoding="utf-8")
+              assert run(["git", "add", ".env"], cwd=rdir).returncode == 0
+              p_env = run([py, str(pre_push), "--repo", str(rdir), "--public"])
+              assert p_env.returncode == 2 and ".env" in p_env.stdout, f"Failed to block .env: {p_env.stdout}"
+              assert run(["git", "reset", "HEAD", "--", ".env"], cwd=rdir).returncode == 0
+
+              # 1d) Non-noreply author email on --public must BLOCK (exit 2)
+              assert run(["git", "config", "user.email", "realname@corp.example.com"], cwd=rdir).returncode == 0
+              p_mail = run([py, str(pre_push), "--repo", str(rdir), "--public"])
+              assert p_mail.returncode == 2 and "noreply" in p_mail.stdout, f"Failed to block corp email: {p_mail.stdout}"
+              assert run(["git", "config", "user.email", "12345+tester@users.noreply.github.com"], cwd=rdir).returncode == 0
+
+              # 1e) Staged private IP on --public must BLOCK (exit 2)
+              private_ip = ".".join(["10", "42", "9", "88"])
+              (rdir / "net.txt").write_text(f"host={private_ip}\n", encoding="utf-8")
+              assert run(["git", "add", "net.txt"], cwd=rdir).returncode == 0
+              p_ip = run([py, str(pre_push), "--repo", str(rdir), "--public"])
+              assert p_ip.returncode == 2 and "Private/internal IP" in p_ip.stdout, f"Failed to block private IP: {p_ip.stdout}"
+              print("PASS: pre_push_check.py (5/5 security assertions)")
+
+              # --- 2. Regression test for extract_recent_sessions.py secret redaction ---
+              sess = tmp / "sample_session.jsonl"
+              sess.write_text(
+                  json.dumps({"role": "user", "content": f"Check my key {fake_key}"}) + "\n",
+                  encoding="utf-8",
+              )
+              p_ext = run([py, str(extractor), "--file", str(sess), "--max-turns", "5"])
+              assert p_ext.returncode == 0, f"Extractor failed: {p_ext.stderr}"
+              assert "[REDACTED_SECRET]" in p_ext.stdout and fake_key not in p_ext.stdout, (
+                  f"Extractor leaked secret: {p_ext.stdout}"
+              )
+              print("PASS: extract_recent_sessions.py (redaction verified)")
+
+              # --- 3. Regression test for build_preview_studio.py HTML generation ---
+              slides_dir = tmp / "slides"
+              slides_dir.mkdir()
+              tiny_png = base64.b64decode(
+                  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk"
+                  "+A8AAQUBAScY42YAAAAASUVORK5CYII="
+              )
+              (slides_dir / "slide_01.png").write_bytes(tiny_png)
+              out_html = tmp / "studio.html"
+              p_st = run([py, str(studio), "--slides-dir", str(slides_dir), "--output", str(out_html), "--title", "CI Deck"])
+              assert p_st.returncode == 0, f"Studio builder failed: {p_st.stderr}"
+              html_txt = out_html.read_text(encoding="utf-8")
+              assert "CI Deck" in html_txt and "data:image/" in html_txt and "const SLIDES =" in html_txt
+              print("PASS: build_preview_studio.py (HTML bundle verified)")
+
+          print("ALL FUNCTIONAL REGRESSION TESTS PASSED.")
           PY

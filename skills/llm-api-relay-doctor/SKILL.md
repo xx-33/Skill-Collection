@@ -1,5 +1,6 @@
 ---
 name: llm-api-relay-doctor
+version: 1.0.0
 description: >-
   Low-cost connectivity, protocol, and capability diagnostics for OpenAI- and
   Anthropic-compatible LLM API endpoints and third-party relays. Use this skill

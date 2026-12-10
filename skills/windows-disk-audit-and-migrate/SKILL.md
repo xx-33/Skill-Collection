@@ -1,5 +1,6 @@
 ---
 name: windows-disk-audit-and-migrate
+version: 1.0.0
 description: >-
   Safe Windows disk space auditing, four-tier risk-classified cleanup planning
   (A/B/C/D), and zero-data-loss migration of large application/cache/agent

@@ -1,5 +1,6 @@
 ---
 name: cross-agent-handoff
+version: 1.0.0
 description: >-
   Read-only cross-agent session discovery, context extraction, and structured
   task handoff across AI coding tools (Codex, Claude Code, Antigravity,
