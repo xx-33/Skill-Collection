@@ -88,7 +88,7 @@ Skill-Collection/
 ├── .github/workflows/validate.yml  # 自动质检：校验 frontmatter、脚本语法与 README 索引同步
 ├── AGENTS.md                       # 供主流 AI Agent 进仓自动读取的强制准则入口
 ├── CLAUDE.md                       # 指向 @AGENTS.md，兼容原生 Claude Code
-├── LICENSE                         # MIT 开源协议
+├── LICENSE                         # CC BY-NC-SA 4.0 协议（个人免费使用，禁止商用）
 ├── .gitattributes
 ├── .gitignore
 ├── README.md
@@ -140,3 +140,12 @@ Skill-Collection/
 - **严禁暴露真实身份作为 Git Author**：向本仓库提交前，务必先为本仓库设置局部匿名提交身份（`git config user.name "xx-33"` 与 `git config user.email "xx-33@users.noreply.github.com"`），禁止使用个人真实姓名或公司邮箱。
 - 示例与占位符统一使用泛化名称（如 `your-username`、`example-project`、`https://api.example.com`）。
 - 推送前必须执行 `git status`、`git diff`、`git log -1`，并运行 `python skills/safe-git-sync/scripts/pre_push_check.py --repo . --public` 确认 `PASS` 后再 `git push`。
+
+---
+
+## 开源协议
+
+本仓库全部内容基于 [CC BY-NC-SA 4.0](./LICENSE)（署名-非商业性使用-相同方式共享 4.0 国际）协议发布：
+- 欢迎个人学习、日常使用与署名分享；
+- **未经作者书面许可，禁止用于任何商业用途或付费打包倒卖**；
+- 仓库内所有脚本与规范均按“现状（AS-IS）”提供，使用前请自行核对风险。
