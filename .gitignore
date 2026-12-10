@@ -1,0 +1,25 @@
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+
+# Local secrets & backups
+.env
+.env.*
+!.env.example
+*.bak
+*.tmp
+*.log
+*.pem
+*.key
+*.keystore
+*.p12
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
