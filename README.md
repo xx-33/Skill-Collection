@@ -19,16 +19,16 @@
 | Skill | 适用场景 | 配套资源 | 文档 |
 | :--- | :--- | :--- | :--- |
 | `repo-onboarding-guide` | 陌生开源仓库与代码压缩包「10 分钟速通指南」：安装依赖前先只读核验本机系统/硬件/运行时门槛，输出核心架构、最小可跑通命令与二开文件地图 | — | [SKILL.md](./skills/repo-onboarding-guide/SKILL.md) |
-| `safe-git-sync` | 双向安全 Git 同步闭环：拉取时保留本地环境配置（新增字段递归合并、锁定日志与凭据卡死避坑），提交与推送前自动拦截密钥/敏感文件/非匿名作者身份与误强推 | `scripts/pre_push_check.py` | [SKILL.md](./skills/safe-git-sync/SKILL.md) |
+| `safe-git-sync` | 双向安全 Git 同步闭环：拉取时保留本地环境配置（新增字段递归合并、锁定日志与凭据卡死避坑），提交与推送前自动拦截密钥/敏感文件（覆盖首次推送与未推送提交）/非匿名身份与误强推 | `scripts/pre_push_check.py` | [SKILL.md](./skills/safe-git-sync/SKILL.md) |
 | `work-style-task-execution` | 个人工作风格与任务执行规范：结论先行分级汇报、API 并发与限流控制、工具选择避坑、四级敏感操作分级与长任务断点续传 | — | [SKILL.md](./skills/work-style-task-execution/SKILL.md) |
 
 ### 3. 多 Agent 协作与系统运维（Multi-Agent & Ops）
 
 | Skill | 适用场景 | 配套资源 | 文档 |
 | :--- | :--- | :--- | :--- |
-| `cross-agent-handoff` | 跨 AI 工具无缝接力交接：只读定位并流式抽取 Codex / Claude Code / Antigravity / CodeBuddy / WorkBuddy 等本地会话，自动脱敏并与工作区交叉核验，秒级生成交接简报续跑 | `scripts/extract_recent_sessions.py` | [SKILL.md](./skills/cross-agent-handoff/SKILL.md) |
-| `llm-api-relay-doctor` | OpenAI / Anthropic 协议接口与第三方中转站低消耗体检：用 `max_tokens=4` 测通模型目录、延迟、流式 SSE、Tool Calling、思考链与识图能力，不落盘明文 Key | `scripts/probe_relay.py` | [SKILL.md](./skills/llm-api-relay-doctor/SKILL.md) |
-| `windows-disk-audit-and-migrate` | Windows 磁盘体检、A/B/C/D 四级风险清理清单（含分类小计与全量空间对账）与零丢数据大目录迁移（校验拷贝 + NTFS 软链 `mklink /J` + 回滚安全网） | `scripts/audit_disk_usage.py` | [SKILL.md](./skills/windows-disk-audit-and-migrate/SKILL.md) |
+| `cross-agent-handoff` | 跨 AI 工具无缝接力交接：只读定位并流式抽取 Codex / Claude Code / Antigravity / Gemini CLI / CodeBuddy / WorkBuddy / dsh 等本地会话，保留工具调用轨迹并自动脱敏，秒级生成交接简报续跑 | `scripts/extract_recent_sessions.py` | [SKILL.md](./skills/cross-agent-handoff/SKILL.md) |
+| `llm-api-relay-doctor` | OpenAI / Anthropic 协议接口与第三方中转站低消耗体检：最小 Token 测通模型目录、延迟（自动兼容推理模型 `max_completion_tokens`）、流式 SSE、Tool Calling、思考链与识图能力，不落盘明文 Key | `scripts/probe_relay.py` | [SKILL.md](./skills/llm-api-relay-doctor/SKILL.md) |
+| `windows-disk-audit-and-migrate` | Windows 磁盘体检、A/B/C/D 四级风险清理清单（覆盖自建根目录与全盘空间对账）与零丢数据大目录迁移（校验拷贝 + NTFS 软链 `mklink /J` + 回滚安全网） | `scripts/audit_disk_usage.py` | [SKILL.md](./skills/windows-disk-audit-and-migrate/SKILL.md) |
 
 ### 4. 特定工具专项（Tool-Specific）
 
@@ -40,7 +40,22 @@
 
 ---
 
-## 快速使用（支持只拉取单个 Skill）
+## 快速使用（支持本机多工具一键软链或单挑安装）
+
+### 方式 0：整库克隆 + 跨 AI 工具一键软链挂载（多工具日常最省心）
+
+在一台设备上克隆一次后，运行内置零依赖脚本 [scripts/sync_local.py](./scripts/sync_local.py)，即可通过无需管理员权限的 NTFS 目录联接（Windows `mklink /J`）或软链（macOS / Linux）挂载到本机已安装的 Antigravity、Claude Code、Codex、CodeBuddy、WorkBuddy，后续只需在仓库内 `git pull` 一次即可全机同步：
+
+```bash
+git clone https://github.com/xx-33/Skill-Collection.git
+cd Skill-Collection
+
+# 1) 只读预览将挂载到本机哪些 AI 工具（不改任何文件；Windows 用 py，macOS/Linux 用 python3）
+py scripts/sync_local.py --dry-run
+
+# 2) 一键备份旧拷贝并切换为软链挂载，同时将执行纪律同步到全局常驻规则（GEMINI.md / CLAUDE.md / AGENTS.md）
+py scripts/sync_local.py --replace-copies --sync-work-style-rule
+```
 
 ### 方式 1：使用 `skills` CLI 单挑安装（推荐）
 
@@ -85,7 +100,11 @@ git sparse-checkout set skills/interactive-ui-preview
 
 ```text
 Skill-Collection/
-├── .github/workflows/validate.yml  # 自动质检：校验 frontmatter、脚本语法与 README 索引同步
+├── .github/workflows/validate.yml  # 自动质检：校验 frontmatter、脚本语法、目录计数与功能回归
+├── .githooks/                      # 本地 Git pre-commit / pre-push 自动防泄密与匿名身份门禁
+├── scripts/
+│   ├── sync_local.py               # 跨 AI 工具一键软链挂载与全局常驻规则同步脚本
+│   └── setup_repo.py               # 一键配置本仓匿名 Git 身份并启用 .githooks
 ├── AGENTS.md                       # 供主流 AI Agent 进仓自动读取的强制准则入口
 ├── CHANGELOG.md                    # Skill 版本与重要改动记录（多机 pull 一眼看变化）
 ├── CLAUDE.md                       # 指向 @AGENTS.md，兼容原生 Claude Code
@@ -95,7 +114,7 @@ Skill-Collection/
 ├── README.md
 └── skills/
     └── <skill-name>/
-        ├── SKILL.md                # 必需：包含 YAML frontmatter (name, description) 与执行步骤
+        ├── SKILL.md                # 必需：包含 YAML frontmatter (name, version, description) 与执行步骤
         ├── references/             # 可选：较长的参考手册（按需渐进加载）
         └── scripts/                # 可选：配套辅助脚本
 ```
@@ -139,9 +158,9 @@ Skill-Collection/
 
 ### 4. 安全与脱敏红线（严格禁止）
 - **严禁提交任何敏感信息**：包括但不限于 API Key、Token、密码、个人真实手机号/邮箱/家庭住址、公司内网域名/IP 与专有业务数据。
-- **严禁暴露真实身份作为 Git Author**：向本仓库提交前，务必先为本仓库设置局部匿名提交身份（`git config user.name "xx-33"` 与 `git config user.email "223436141+xx-33@users.noreply.github.com"`），禁止使用个人真实姓名或公司邮箱。
+- **严禁暴露真实身份作为 Git Author / Committer**：首次克隆后先运行 `py scripts/setup_repo.py`（macOS/Linux 用 `python3 scripts/setup_repo.py`），自动设置本仓库局部匿名提交身份（`xx-33 <223436141+xx-33@users.noreply.github.com>`）并启用 `.githooks` 自动门禁，禁止使用个人真实姓名或公司邮箱。
 - 示例与占位符统一使用泛化名称（如 `your-username`、`example-project`、`https://api.example.com`）。
-- 推送前必须执行 `git status`、`git diff`、`git log -1`，并运行 `python skills/safe-git-sync/scripts/pre_push_check.py --repo . --public` 确认 `PASS` 后再 `git push`。
+- 推送前必须执行 `git status`、`git diff`、`git log -1 --format=fuller`，并运行 `py skills/safe-git-sync/scripts/pre_push_check.py --repo . --public`（或 `python3`）确认 `PASS` 后再 `git push`。
 
 ---
 

@@ -34,6 +34,25 @@ from pathlib import Path
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 
 
+def configure_stdio():
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
+def safe_json_for_script(value) -> str:
+    """Serialize JSON safely for inline HTML <script> embedding (prevents </script> breakouts)."""
+    return (
+        json.dumps(value, ensure_ascii=False)
+        .replace("</", "<\\/")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    )
+
+
 def natural_sort_key(path: Path):
     parts = re.split(r"(\d+)", path.stem.lower())
     return [int(p) if p.isdigit() else p for p in parts]
@@ -648,6 +667,7 @@ def html_escape(text: str) -> str:
 
 
 def main():
+    configure_stdio()
     parser = argparse.ArgumentParser(
         description="Bundle rendered PPT slide images and optional .pptx speaker notes into an interactive HTML review studio."
     )
@@ -677,12 +697,20 @@ def main():
 
     pptx_path = Path(args.pptx) if args.pptx else None
     meta = extract_pptx_metadata(pptx_path) if pptx_path else []
+    if meta and len(images) != len(meta):
+        print(
+            f"[warn] slide image count ({len(images)}) != PPTX slide count ({len(meta)}); "
+            f"check '{slides_dir}' for leftover rendered images.",
+            file=sys.stderr,
+        )
 
+    out_path = Path(args.output)
     title = args.title.strip() or (pptx_path.stem if pptx_path else "PPT Preview & Review Studio")
     subtitle = args.subtitle.strip() or f"共 {len(images)} 页"
     accent = validate_hex_color(args.accent)
+    key_seed = f"{title}|{out_path.stem}"
     storage_key = args.storage_key.strip() or (
-        "ppt_review_studio_" + hashlib.sha1(title.encode("utf-8")).hexdigest()[:10]
+        "ppt_review_studio_" + hashlib.sha1(key_seed.encode("utf-8")).hexdigest()[:10]
     )
 
     slides_payload = []
@@ -704,11 +732,10 @@ def main():
     html = html.replace("__SUBTITLE_ESC__", html_escape(subtitle))
     html = html.replace("__SLIDE_COUNT__", str(len(slides_payload)))
     html = html.replace("__ACCENT__", accent)
-    html = html.replace("__DECK_TITLE_JSON__", json.dumps(title, ensure_ascii=False))
-    html = html.replace("__STORAGE_KEY_JSON__", json.dumps(storage_key, ensure_ascii=False))
-    html = html.replace("__SLIDES_JSON__", json.dumps(slides_payload, ensure_ascii=False))
+    html = html.replace("__DECK_TITLE_JSON__", safe_json_for_script(title))
+    html = html.replace("__STORAGE_KEY_JSON__", safe_json_for_script(storage_key))
+    html = html.replace("__SLIDES_JSON__", safe_json_for_script(slides_payload))
 
-    out_path = Path(args.output)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(html, encoding="utf-8")
     print(f"Generated interactive PPT preview studio: {out_path} ({len(slides_payload)} slides, {out_path.stat().st_size} bytes)")

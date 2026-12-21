@@ -1,6 +1,6 @@
 ---
 name: safe-git-sync
-version: 1.1.0
+version: 1.2.0
 description: >-
   双向安全 Git 同步闭环：既涵盖安全拉取（远端修改或清空配置项时保留本地未提交的环境配置），
   也涵盖安全提交与推送（自动拦截泄露的密钥、本地配置文件、错误作者身份、错误远端/分支和误强推）。
@@ -40,8 +40,11 @@ git diff HEAD...origin/<branch> -- <config-file> # 远端改动
 
 ### 1.2 带时间戳的校验备份
 ```bash
-cp <config-file> "<config-file>.$(date +%Y%m%d).bak"
-ls -la "<config-file>.$(date +%Y%m%d).bak"
+# Bash (Linux / macOS / Git Bash)
+cp <config-file> "<config-file>.$(date +%Y%m%d).bak" && ls -la "<config-file>.$(date +%Y%m%d).bak"
+
+# Windows PowerShell
+$bak = "<config-file>.$(Get-Date -Format yyyyMMdd).bak"; Copy-Item <config-file> $bak -Force; Get-Item $bak
 ```
 
 ### 1.3 重置冲突的本地改动（先告知用户）
@@ -60,7 +63,10 @@ git pull --ff-only
 ```
 - **凭据助手弹窗卡死坑位**：在非交互式终端中禁用 GUI 凭据提示：
   ```bash
+  # Bash
   GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never git fetch origin
+  # Windows PowerShell
+  $env:GIT_TERMINAL_PROMPT="0"; $env:GCM_INTERACTIVE="never"; git fetch origin
   ```
 - **指定稳定截止日期**（可选）：
   ```bash
@@ -111,18 +117,18 @@ git pull --ff-only
 - 若误暂存了本地配置文件，立即取消暂存且不丢失本地修改：`git reset HEAD -- <config-file>`。
 
 ### 2.2 运行自动推送前审计脚本
-运行配套的零依赖检查脚本 [pre_push_check.py](./scripts/pre_push_check.py)：
+运行配套的零依赖检查脚本 [pre_push_check.py](./scripts/pre_push_check.py)（`<SKILL_DIR>` 为当前 `SKILL.md` 所在目录；Windows 下优先使用 `py`）：
 
 ```bash
-python scripts/pre_push_check.py --repo . --public
+python "<SKILL_DIR>/scripts/pre_push_check.py" --repo . --public
 ```
 （对于需要保留工作邮箱的私有/公司内网仓库，省略 `--public`。）
 
 脚本会自动核验以下 4 项：
 1. **远端与分支确认**：输出精确的 `origin` URL 和目标分支。
-2. **作者/提交者身份检查**：检测当前生效的 `user.name` 和 `user.email`；若公开仓库即将继承公司邮箱而非仓库局部匿名身份（如 `git config user.name "<handle>"`、`git config user.email "<handle>@users.noreply.github.com"`），立即告警或拦截。
-3. **危险文件名检查**：拦截已暂存的 `.env*`、`config.local.*`、`*.bak`、`*.pem`、`*.key`、`*.p8`、`*.p12`、`*.pfx`、`*.keystore`、`*.sqlite*`、`*.db`、`id_rsa*`、`__pycache__`、`.DS_Store`。
-4. **密钥与隐私正则扫描**：扫描暂存区差异（`git diff --cached`）及未推送提交（优先 `@{upstream}..HEAD`，无上游时回退 `origin/<branch>..HEAD`）中的 API Key（`sk-`、`ghp_`、`xoxb-`、`npm_`、`pypi-`、`AIza`、`AKIA`、`AKID`、`LTAI`、JWT）、`password=` 赋值和内网 RFC1918 IP。公开文档里的占位示例 IP 可在行末加 `pre-push-ignore` 注释豁免。
+2. **作者与提交者（Author & Committer）身份检查**：同时检测生效的 Author 与 Committer 邮箱（含环境变量覆盖及未推送提交里的 `%ae`/`%ce`）；若公开仓库存在非 `noreply` 邮箱立即拦截。
+3. **危险文件名检查（暂存区 + 未推送提交全覆盖）**：拦截 `.env` / `.env.local`（自动放行安全的 `.env.example` / `.env.sample` / `.env.template`）、`config.local.*`、`*.bak`、`*.pem`、`*.key`、`*.p8`、`*.p12`、`*.pfx`、`*.keystore`、`*.sqlite*`、`*.db`、`id_rsa*`、`__pycache__`、`.DS_Store`。
+4. **密钥、Webhook 与隐私正则扫描**：扫描暂存区差异及每一个未推送提交（优先 `@{upstream}..HEAD`，其次 `origin/<branch>..HEAD`，新建仓库/首次推送自动回退 `HEAD --not --remotes`）中的 API Key（`sk-`、`ghp_`、`github_pat_`、`hf_`、`xoxb-`、`npm_`、`pypi-`、`AIza`、`AKIA`、`AKID`、`LTAI`、JWT）、飞书/钉钉/企微/Slack Webhook URL、`password=` 赋值和内网 RFC1918 IP。公开文档里的占位示例可在行末加 `pre-push-ignore` 注释豁免。
 
 ### 2.3 提交、核验日志并安全推送
 1. 使用清晰的提交信息（如 Conventional Commits `<type>(<scope>): <subject>`）。

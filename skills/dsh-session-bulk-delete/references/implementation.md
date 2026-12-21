@@ -198,7 +198,7 @@ const inject = ["slots", "locale", "sessions", "layout"];
 
 function apply(ctx) {
   // 可选服务：缺失时插件仍加载
-  ctx.inject?.(contextMenus, (sub) => {
+  ctx.inject?.(["contextMenus"], (sub) => {
     sub.effect(() => sub.contextMenus.register({
       id: "session.manager.delete",
       target: "session",

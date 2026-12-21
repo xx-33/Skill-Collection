@@ -4,7 +4,8 @@
 Zero-dependency LLM API / Relay health & capability prober (Python stdlib only).
 
 Reads API key from API_KEY environment variable, --api-key-stdin, or --api-key,
-never writes keys to disk, and probes sequentially with minimal max_tokens to
+never writes keys to disk, and probes sequentially with minimal token budgets
+(auto-falling back to max_completion_tokens for OpenAI reasoning models) to
 protect user quota.
 
 Usage:
@@ -55,6 +56,10 @@ def mask_key(k: str) -> str:
     if len(k) <= 8:
         return "***"
     return f"{k[:4]}***{k[-4:]}"
+
+
+def sanitize_md_cell(text: str) -> str:
+    return " ".join(str(text or "").split()).replace("|", "\\|")
 
 
 def normalize_base_url(url: str):
@@ -136,7 +141,7 @@ def list_models(base_url: str, headers: dict, timeout: int):
     code, ms, raw, resp_headers = http_json(url, headers, None, timeout=timeout)
     if code != 200:
         rl = extract_rate_limit_info(resp_headers) if code == 429 else ""
-        msg = raw[:180] + (f" [{rl}]" if rl else "")
+        msg = " ".join(raw.split())[:180] + (f" [{rl}]" if rl else "")
         return code, ms, [], msg
     try:
         obj = json.loads(raw)
@@ -159,6 +164,7 @@ def main():
     parser.add_argument("--check-tools", action="store_true", help="Verify function/tool calling support")
     parser.add_argument("--check-thinking", action="store_true", help="Check reasoning_effort / thinking block support")
     parser.add_argument("--check-vision", action="store_true", help="Check multimodal image acceptance (1x1 PNG)")
+    parser.add_argument("--user-agent", default="", help="Optional custom HTTP User-Agent (defaults to standard SDK UA to avoid WAF 403)")
     parser.add_argument("--timeout", type=int, default=20, help="Per-request timeout in seconds (default: 20)")
     args = parser.parse_args()
 
@@ -185,18 +191,20 @@ def main():
     print()
 
     if args.protocol == "anthropic":
+        ua = args.user_agent.strip() or "Anthropic/Python 0.45.0"
         headers = {
             "Content-Type": "application/json",
             "x-api-key": api_key,
             "anthropic-version": "2023-06-01",
-            "User-Agent": "llm-relay-doctor/1.1",
+            "User-Agent": ua,
         }
         chat_url = base_url + "/messages"
     else:
+        ua = args.user_agent.strip() or "OpenAI/Python 1.60.0"
         headers = {
             "Content-Type": "application/json",
             "Authorization": f"Bearer {api_key}",
-            "User-Agent": "llm-relay-doctor/1.1",
+            "User-Agent": ua,
         }
         chat_url = base_url + "/chat/completions"
 
@@ -221,6 +229,7 @@ def main():
     print("| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |")
 
     for model in models_to_test:
+        token_key = "max_tokens"
         base_payload = {
             "model": model,
             "max_tokens": 1,
@@ -228,8 +237,21 @@ def main():
         }
 
         code, ms, raw, resp_headers = http_json(chat_url, headers, base_payload, timeout=args.timeout)
-        returned_model = "-"
         note = ""
+
+        # OpenAI reasoning models (o1/o3/o4-mini/gpt-5) often reject `max_tokens` with HTTP 400 and require `max_completion_tokens`.
+        if args.protocol == "openai" and code == 400 and "max_completion_tokens" in raw:
+            token_key = "max_completion_tokens"
+            base_payload = {
+                "model": model,
+                "max_completion_tokens": 16,
+                "messages": [{"role": "user", "content": "hi"}],
+            }
+            code, ms, raw, resp_headers = http_json(chat_url, headers, base_payload, timeout=args.timeout)
+            if code == 200:
+                note = "uses max_completion_tokens"
+
+        returned_model = "-"
         if code == 200:
             basic = "PASS"
             try:
@@ -243,7 +265,7 @@ def main():
             if code == 429:
                 rl = extract_rate_limit_info(resp_headers)
                 if rl:
-                    note = f"{note} | {rl}" if note else rl
+                    note = f"{note}; {rl}" if note else rl
 
         stream_res = "-"
         tools_res = "-"
@@ -253,8 +275,8 @@ def main():
 
         if code == 200:
             if args.check_stream:
-                ok, info, s_headers = probe_stream(chat_url, headers, base_payload, timeout=args.timeout)
-                stream_res = "PASS" if ok else f"FAIL ({info})"
+                ok, info, _ = probe_stream(chat_url, headers, base_payload, timeout=args.timeout)
+                stream_res = "PASS" if ok else f"FAIL ({sanitize_md_cell(info)})"
                 if "HTTP 429" in info:
                     hit_rate_limit = True
 
@@ -285,7 +307,7 @@ def main():
                 else:
                     tp = {
                         "model": model,
-                        "max_tokens": 24,
+                        token_key: 64 if token_key == "max_completion_tokens" else 24,
                         "messages": [{"role": "user", "content": "Call ping tool with value ok."}],
                         "tools": [
                             {
@@ -327,7 +349,7 @@ def main():
                 else:
                     thp = {
                         "model": model,
-                        "max_tokens": 32,
+                        token_key: 64 if token_key == "max_completion_tokens" else 32,
                         "reasoning_effort": "low",
                         "messages": [{"role": "user", "content": "What is 17*19?"}],
                     }
@@ -364,7 +386,7 @@ def main():
                 else:
                     vp = {
                         "model": model,
-                        "max_tokens": 8,
+                        token_key: 32 if token_key == "max_completion_tokens" else 8,
                         "messages": [
                             {
                                 "role": "user",
@@ -380,7 +402,8 @@ def main():
                 hit_rate_limit = vc == 429
 
         print(
-            f"| `{model}` | {basic} | {ms}ms | `{returned_model}` | {stream_res} | {tools_res} | {think_res} | {vision_res} | {note} |"
+            f"| `{sanitize_md_cell(model)}` | {basic} | {ms}ms | `{sanitize_md_cell(returned_model)}` | "
+            f"{stream_res} | {tools_res} | {think_res} | {vision_res} | {sanitize_md_cell(note)} |"
         )
         if code in (401, 403):
             print("\nStopped early due to authentication/authorization failure (HTTP 401/403).")

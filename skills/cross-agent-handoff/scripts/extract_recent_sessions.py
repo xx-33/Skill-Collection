@@ -4,9 +4,9 @@
 Read-only cross-agent session discovery and redacted transcript extractor.
 
 Supports standard JSONL session formats from Codex, Claude Code, Antigravity,
-CodeBuddy (CLI & IDE), WorkBuddy, plus read-only inspection of Codex SQLite
-thread indexes (following symlinks/junctions automatically) without dumping
-giant tool outputs or secrets into context.
+CodeBuddy (CLI & IDE), WorkBuddy, DeepSeek Harness (dsh), and Gemini CLI, plus
+read-only inspection of Codex SQLite thread indexes (following symlinks/junctions
+automatically) without dumping giant tool outputs or secrets into context.
 
 Usage:
   # List recent sessions across detected tools
@@ -38,12 +38,16 @@ def configure_stdio():
 
 SECRET_RE = re.compile(
     r"(?i)(?:\b(?:sk-[a-zA-Z0-9_-]{12,}|ak-[a-zA-Z0-9_-]{12,}|"
-    r"(?:ghp|gho|ghu|ghs|ghr)_[a-zA-Z0-9]{20,}|"
+    r"(?:ghp|gho|ghu|ghs|ghr)_[a-zA-Z0-9]{20,}|github_pat_[a-zA-Z0-9_]{20,}|"
+    r"hf_[a-zA-Z0-9]{20,}|"
     r"xox[bpars]-[a-zA-Z0-9-]{10,}|npm_[a-zA-Z0-9]{20,}|pypi-[a-zA-Z0-9_-]{20,}|"
     r"AKIA[0-9A-Z]{16}|AKID[0-9A-Za-z]{16,}|LTAI[0-9A-Za-z]{12,}|"
     r"eyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}|"
     r"AIza[0-9A-Za-z_-]{25,})\b|"
-    r"""(?:\b(?:password|passwd|api_secret|client_secret)\s*[:=]\s*['"][^'"\s]{6,}['"]))"""
+    r"https://(?:open\.feishu\.cn/open-apis/bot/v2/hook/|oapi\.dingtalk\.com/robot/send\?access_token=|"
+    r"qyapi\.weixin\.qq\.com/cgi-bin/webhook/send\?key=|hooks\.slack\.com/services/)[A-Za-z0-9/_-]+|"
+    r"\bBearer\s+[A-Za-z0-9._-]{16,}|"
+    r"""(?:\b(?:password|passwd|api_key|api_secret|client_secret|access_token)\s*[:=]\s*['"]?[^\s'"&]{6,}['"]?))"""
 )
 
 NOISE_BLOCKS = [
@@ -54,6 +58,8 @@ NOISE_BLOCKS = [
     re.compile(r"<ADDITIONAL_METADATA>.*?</ADDITIONAL_METADATA>", re.S),
     re.compile(r"<user_info>.*?</user_info>", re.S),
 ]
+
+TOOL_HINT_KEYS = ("Path", "path", "file_path", "CommandLine", "command", "cmd", "url", "query", "pattern")
 
 
 def redact_and_clean(text: str, max_len: int = 400) -> str:
@@ -68,33 +74,68 @@ def redact_and_clean(text: str, max_len: int = 400) -> str:
     return text
 
 
-def extract_content_text(content) -> str:
+def format_tool_call(name: str, raw_args) -> str:
+    if not name:
+        return ""
+    args_obj = raw_args
+    if isinstance(raw_args, str):
+        s = raw_args.strip()
+        if s.startswith("{"):
+            try:
+                args_obj = json.loads(s)
+            except Exception:
+                args_obj = None
+    hint = ""
+    if isinstance(args_obj, dict):
+        for k in TOOL_HINT_KEYS:
+            val = args_obj.get(k)
+            if isinstance(val, str) and val.strip():
+                hint = redact_and_clean(val.strip(), 70)
+                break
+    return f"[tool: {name}({hint})]" if hint else f"[tool: {name}]"
+
+
+def extract_content_and_tools(content):
+    """Return (text, [tool_summary, ...]) from string/list/dict message content."""
     if isinstance(content, str):
-        return content
+        return content, []
     if isinstance(content, list):
         parts = []
+        tools = []
         for item in content:
             if isinstance(item, str):
                 parts.append(item)
             elif isinstance(item, dict):
-                t = item.get("text") or item.get("content") or ""
-                if isinstance(t, str) and t.strip():
-                    parts.append(t)
-        return "\n".join(parts)
+                itype = str(item.get("type") or "")
+                if itype in ("tool_use", "function_call"):
+                    ts = format_tool_call(
+                        str(item.get("name") or ""),
+                        item.get("input") if "input" in item else item.get("arguments"),
+                    )
+                    if ts:
+                        tools.append(ts)
+                else:
+                    t = item.get("text") or item.get("content") or ""
+                    if isinstance(t, str) and t.strip():
+                        parts.append(t)
+        return "\n".join(parts), tools
     if isinstance(content, dict):
-        return str(content.get("text") or content.get("content") or "")
-    return ""
+        return str(content.get("text") or content.get("content") or ""), []
+    return "", []
 
 
 def discover_roots(extra_dirs=None):
     home = Path.home()
     local_app = Path(os.environ.get("LOCALAPPDATA", str(home / "AppData" / "Local")))
+    dsh_home = Path(os.environ.get("DSH_HOME", str(home / ".dsh")))
     candidates = {
         "codex": [home / ".codex" / "sessions", home / ".codex" / "archived_sessions"],
         "claude": [home / ".claude" / "projects"],
         "antigravity": [home / ".gemini" / "antigravity" / "brain"],
+        "gemini-cli": [home / ".gemini" / "tmp"],
         "codebuddy": [home / ".codebuddy" / "projects"],
         "workbuddy": [home / ".workbuddy" / "projects"],
+        "dsh": [dsh_home / "sessions"],
     }
     cb_ext = local_app / "CodeBuddyExtension" / "Data"
     if cb_ext.is_dir():
@@ -177,6 +218,7 @@ def parse_jsonl_turns(path: Path, max_line_bytes: int = 300_000, max_read_bytes:
 
             role = ""
             raw_text = ""
+            tool_tags = []
 
             if otype == "event_msg" and isinstance(obj.get("payload"), dict):
                 pl = obj["payload"]
@@ -185,31 +227,58 @@ def parse_jsonl_turns(path: Path, max_line_bytes: int = 300_000, max_read_bytes:
                     raw_text = str(pl.get("message") or "")
             elif otype == "response_item" and isinstance(obj.get("payload"), dict):
                 pl = obj["payload"]
-                r = str(pl.get("role") or "")
-                if r in ("user", "assistant"):
-                    role = r
-                    raw_text = extract_content_text(pl.get("content"))
+                ptype = str(pl.get("type") or "")
+                if ptype in ("function_call", "custom_tool_call"):
+                    role = "assistant"
+                    ts = format_tool_call(str(pl.get("name") or ""), pl.get("arguments") or pl.get("input"))
+                    if ts:
+                        tool_tags.append(ts)
+                else:
+                    r = str(pl.get("role") or "")
+                    if r in ("user", "assistant"):
+                        role = r
+                        raw_text, tool_tags = extract_content_and_tools(pl.get("content"))
             else:
-                r = str(obj.get("role") or (obj.get("message") or {}).get("role") or otype).lower()
+                msg = obj.get("message") if isinstance(obj.get("message"), dict) else {}
+                r = str(obj.get("role") or msg.get("role") or otype).lower()
                 if r in ("user", "human"):
                     role = "user"
                 elif r in ("assistant", "model"):
                     role = "assistant"
                 if role:
-                    raw_text = extract_content_text(
-                        obj.get("content")
-                        or (obj.get("message") or {}).get("content")
-                        or obj.get("text")
-                        or ""
+                    raw_text, tool_tags = extract_content_and_tools(
+                        obj.get("content") or msg.get("content") or obj.get("text") or ""
                     )
+                    for tc in (obj.get("tool_calls") or msg.get("tool_calls") or []):
+                        if isinstance(tc, dict):
+                            fn = tc.get("function") if isinstance(tc.get("function"), dict) else tc
+                            ts = format_tool_call(str(fn.get("name") or ""), fn.get("arguments") or fn.get("input"))
+                            if ts:
+                                tool_tags.append(ts)
                     m = re.search(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", raw_text, flags=re.S)
                     if m:
                         raw_text = m.group(1)
 
-            if role and raw_text:
-                cleaned = redact_and_clean(raw_text, 450 if role == "user" else 350)
-                if cleaned and not cleaned.lower().startswith("# agents.md instructions"):
-                    turns.append((role, cleaned))
+            if role and (raw_text or tool_tags):
+                cleaned = redact_and_clean(raw_text, 450 if role == "user" else 320)
+                if cleaned.lower().startswith("# agents.md instructions"):
+                    continue
+                if tool_tags:
+                    joined_tools = " ".join(tool_tags[:4])
+                    cleaned = f"{cleaned} {joined_tools}".strip() if cleaned else joined_tools
+                if cleaned:
+                    # Merge consecutive tool-only assistant actions to keep turn count tight
+                    if (
+                        role == "assistant"
+                        and not raw_text.strip()
+                        and turns
+                        and turns[-1][0] == "assistant"
+                        and turns[-1][1].startswith("[tool:")
+                        and len(turns[-1][1]) < 260
+                    ):
+                        turns[-1] = ("assistant", f"{turns[-1][1]} {cleaned}")
+                    else:
+                        turns.append((role, cleaned))
     return title, turns
 
 
@@ -276,7 +345,11 @@ def main():
     configure_stdio()
     parser = argparse.ArgumentParser(description="Read-only cross-agent session discovery and handoff extractor.")
     parser.add_argument("--list", action="store_true", help="List recent sessions across local agent tools")
-    parser.add_argument("--tool", default="", help="Filter by tool name (codex, claude, antigravity, codebuddy, workbuddy, custom)")
+    parser.add_argument(
+        "--tool",
+        default="",
+        help="Filter by tool name (codex, claude, antigravity, gemini-cli, codebuddy, workbuddy, dsh, custom)",
+    )
     parser.add_argument("--extra-dir", action="append", default=[], help="Additional session root directory to scan")
     parser.add_argument("--limit", type=int, default=10, help="Max sessions to list (default: 10)")
     parser.add_argument("--file", default="", help="Specific .jsonl session file to extract a redacted digest from")

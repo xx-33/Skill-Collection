@@ -1,6 +1,6 @@
 ---
 name: windows-disk-audit-and-migrate
-version: 1.2.0
+version: 1.3.0
 description: >-
   安全的 Windows 磁盘空间审计、四级风险分类清理计划（A/B/C/D），以及通过校验拷贝 + NTFS
   目录联接（`mklink /J`）将大型应用/缓存/Agent 数据目录无损迁移出系统盘（C 盘）。适用于用户反馈
@@ -24,12 +24,12 @@ description: >-
 
 ### 第 1 步：只读磁盘审计
 
-运行配套的只读审计脚本 [audit_disk_usage.py](./scripts/audit_disk_usage.py)，自动列出全部可用盘符剩余空间（方便选定迁移目标盘），并扫描用户主目录、`AppData`、`ProgramData`、`Windows\Temp`、`SoftwareDistribution\Download`、`$Recycle.Bin`、系统核心目录（`Windows`、`Program Files`、`pagefile.sys` 等）以及与已用空间的对账差额：
+运行配套的只读审计脚本 [audit_disk_usage.py](./scripts/audit_disk_usage.py)（`<SKILL_DIR>` 为当前 `SKILL.md` 所在目录），自动列出全部可用盘符剩余空间，并扫描当前用户目录、`AppData`（`Local`/`LocalLow`/`Roaming`）、目标盘全部顶层目录（含用户自建根目录、其他用户/Public 目录、系统目录及 `pagefile.sys` 等）以及与实际已用空间的对账差额（自动识别 NTFS 硬链接共享）：
 
 ```powershell
-python scripts/audit_disk_usage.py --drive C --top 20 --max-depth 8
+py "<SKILL_DIR>/scripts/audit_disk_usage.py" --drive C --top 20 --max-depth 8
 ```
-*(若 Windows 下 `python` 指向 Microsoft Store 占位别名，改用 `py` 或 `python3`；大目录提示 `depth-capped` 时可加大 `--max-depth`。)*
+*(若未安装 `py` 启动器则改用 `python3` / `python`；大目录提示 `depth-capped` 时可加大 `--max-depth`。)*
 
 ### 第 2 步：输出 A / B / C / D 分级清理与迁移计划
 

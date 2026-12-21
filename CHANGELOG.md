@@ -4,7 +4,20 @@
 
 ## 2026-12-21
 
+### Added
+- **跨工具本地一键挂载与仓库自保护**：
+  - `scripts/sync_local.py`：零依赖将本仓通用 Skill 通过 NTFS Junction（Windows 免管理员）或软链（macOS/Linux）一键挂载到 Antigravity、Claude Code、Codex、CodeBuddy、WorkBuddy，默认备份旧拷贝不丢数据，并支持 `--sync-work-style-rule` 将 `work-style-task-execution` 同步至全局常驻规则文件
+  - `scripts/setup_repo.py` 与 `.githooks/`：一键配置本仓匿名 Git 身份并启用 `pre-commit` / `pre-push` 自动安全门禁
+
 ### Changed
+- **边界漏洞修复与多端体验升级**：
+  - `safe-git-sync` (`1.2.0`)：`pre_push_check.py` 修复新仓库首次推送 / 新建无上游分支漏扫已提交内容的问题（回退 `HEAD --not --remotes`），补齐未推送提交的危险文件名扫描与 Committer（`%ce`）身份核验，放行 `.env.example`/`.sample`/`.template`，新增 `github_pat_`、`hf_` 与飞书/钉钉/企微/Slack Webhook 识别；文档补充 Windows PowerShell 等价命令与 `<SKILL_DIR>` 路径规范
+  - `llm-api-relay-doctor` (`1.2.0`)：`probe_relay.py` 修复 `429` 限流信息含 `|` 导致 Markdown 表格错位的问题，新增 OpenAI 推理模型 `max_completion_tokens` 自动回退重试与标准 SDK `User-Agent`（防 WAF 误拦 `403`）
+  - `windows-disk-audit-and-migrate` (`1.3.0`)：`audit_disk_usage.py` 补齐目标盘全部顶层自定义目录、`Users` 下其他账户/`Public` 目录及 `AppData\LocalLow` 扫描，修复审计非系统盘（`--drive D`）时混入 C 盘用户目录的对账错位，并区分 NTFS 硬链接共享差额
+  - `ppt-review-studio` (`1.2.0`)：`build_preview_studio.py` 补齐 Windows UTF-8 终端输出保护、内联 `<script>` 的 `</script>` 注入转义，以及渲染图片数与 `.pptx` 页数不一致时的旧图残留告警
+  - `cross-agent-handoff` (`1.2.0`)：`extract_recent_sessions.py` 新增 Assistant 工具调用轨迹极简摘要（`[tool: ...]`，防止额度耗尽未输出总结时丢失最后修改的文件与命令），扩展支持 `dsh` 与 `gemini-cli` 会话目录及新版 Token/Webhook 脱敏
+  - `dsh-session-bulk-delete` (`1.0.2`)：修正 `references/implementation.md` 中 `ctx.inject?.(["contextMenus"], ...)` 服务名数组字面量
+  - `.github/workflows/validate.yml`：新增 `README.md` 技能总数自动核对、仓库自身安全自检，以及 `probe_relay.py`（本地 Mock 服务 400 回退与 429 表格完整性）、`sync_local.py` 与首推未推送提交的回归测试
 - **脚本与规范全面加固**：
   - `llm-api-relay-doctor` (`1.1.0`)：`probe_relay.py` 补齐 Anthropic 协议的 tools/thinking/vision 探测、重复 `/v1/v1` 归一化、`429` 限流响应头提取与早停、基础探活改为 `max_tokens=1`、新增 `--api-key-stdin` 与 UTF-8 输出
   - `windows-disk-audit-and-migrate` (`1.2.0`)：`audit_disk_usage.py` 输出全部盘符剩余空间，新增 `ProgramData`/`Windows`/`Program Files`/`$Recycle.Bin`/`pagefile.sys` 等系统目录扫描与已用空间对账、`--max-depth` 与深度截断提示

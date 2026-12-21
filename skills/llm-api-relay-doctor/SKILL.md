@@ -1,6 +1,6 @@
 ---
 name: llm-api-relay-doctor
-version: 1.1.0
+version: 1.2.0
 description: >-
   针对 OpenAI / Anthropic 兼容大模型 API 端点与第三方中转站的低消耗连通性、协议与能力体检。
   适用于用户要求测试 API Base URL 和 Key、列出可用模型、验证模型是否真实支持流式输出、
@@ -15,22 +15,22 @@ description: >-
 ## 安全与配额护栏
 
 1. **绝不落盘明文 API Key**：不写进仓库文件、脚本或日志。优先通过环境变量（`API_KEY`）或 `--api-key-stdin` 传入（避免 `--api-key` 留进 shell 历史），输出报告中始终脱敏显示（`sk-***abcd`）。
-2. **保护用户配额**：严禁高并发轰炸中转站。串行执行最小探测（基础连通性用 `max_tokens=1`，OpenAI 工具/思考探测用 `max_tokens=24`/`32`；Anthropic 协议同样支持 `--check-tools`/`--check-thinking`/`--check-vision`，其中 `--check-thinking` 按官方约束使用 `budget_tokens=1024, max_tokens=1040`），遇到 `401` / `403` / `429` 立即早停。
+2. **保护用户配额**：严禁高并发轰炸中转站。串行执行最小探测（基础连通性默认 `max_tokens=1`，遇到 OpenAI 推理模型拒绝 `max_tokens` 时自动回退 `max_completion_tokens=16`；OpenAI 工具/思考探测用最小预算；Anthropic 协议同样支持 `--check-tools`/`--check-thinking`/`--check-vision`，其中 `--check-thinking` 按官方约束使用 `budget_tokens=1024, max_tokens=1040`），遇到 `401` / `403` / `429` 立即早停。
 3. **尊重限流**：遇到 HTTP `429` 时自动提取并打印 `Retry-After` / `X-RateLimit-*` 响应头并立即早停，而不是反复重试。
 
 ## 诊断流程
 
-运行配套的零依赖探测脚本 [probe_relay.py](./scripts/probe_relay.py)（仅用 Python 标准库 `urllib`，无需 `pip install`）：
+运行配套的零依赖探测脚本 [probe_relay.py](./scripts/probe_relay.py)（仅用 Python 标准库 `urllib`，无需 `pip install`；以下 `<SKILL_DIR>` 指当前 `SKILL.md` 所在目录）：
 
 ```bash
 # Linux / macOS
-API_KEY="sk-..." python scripts/probe_relay.py \
+API_KEY="sk-..." python3 "<SKILL_DIR>/scripts/probe_relay.py" \
   --base-url "https://api.example.com/v1" \
   --models "model-a,model-b" \
   --check-stream --check-tools --check-thinking
 
-# Windows PowerShell
-$env:API_KEY="sk-..."; python scripts/probe_relay.py `
+# Windows PowerShell（优先用 py 避开 Microsoft Store 占位别名）
+$env:API_KEY="sk-..."; py "<SKILL_DIR>/scripts/probe_relay.py" `
   --base-url "https://api.example.com/v1" `
   --models "model-a,model-b" `
   --check-stream --check-tools --check-thinking
