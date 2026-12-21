@@ -1,6 +1,6 @@
 ---
 name: safe-git-sync
-version: 1.0.1
+version: 1.1.0
 description: >-
   双向安全 Git 同步闭环：既涵盖安全拉取（远端修改或清空配置项时保留本地未提交的环境配置），
   也涵盖安全提交与推送（自动拦截泄露的密钥、本地配置文件、错误作者身份、错误远端/分支和误强推）。
@@ -121,8 +121,8 @@ python scripts/pre_push_check.py --repo . --public
 脚本会自动核验以下 4 项：
 1. **远端与分支确认**：输出精确的 `origin` URL 和目标分支。
 2. **作者/提交者身份检查**：检测当前生效的 `user.name` 和 `user.email`；若公开仓库即将继承公司邮箱而非仓库局部匿名身份（如 `git config user.name "<handle>"`、`git config user.email "<handle>@users.noreply.github.com"`），立即告警或拦截。
-3. **危险文件名检查**：拦截已暂存的 `.env*`、`*.bak`、`*.pem`、`*.key`、`*.keystore`、`*.p12`、`id_rsa*`、`__pycache__`、`.DS_Store`。
-4. **密钥与隐私正则扫描**：扫描暂存区差异（`git diff --cached`）及未推送提交（`origin/<branch>..HEAD`）中的 API Key（`sk-`、`ghp_`、`AIza`、`AKIA`、JWT）、`password=` 赋值和内网 RFC1918 IP。
+3. **危险文件名检查**：拦截已暂存的 `.env*`、`config.local.*`、`*.bak`、`*.pem`、`*.key`、`*.p8`、`*.p12`、`*.pfx`、`*.keystore`、`*.sqlite*`、`*.db`、`id_rsa*`、`__pycache__`、`.DS_Store`。
+4. **密钥与隐私正则扫描**：扫描暂存区差异（`git diff --cached`）及未推送提交（优先 `@{upstream}..HEAD`，无上游时回退 `origin/<branch>..HEAD`）中的 API Key（`sk-`、`ghp_`、`xoxb-`、`npm_`、`pypi-`、`AIza`、`AKIA`、`AKID`、`LTAI`、JWT）、`password=` 赋值和内网 RFC1918 IP。公开文档里的占位示例 IP 可在行末加 `pre-push-ignore` 注释豁免。
 
 ### 2.3 提交、核验日志并安全推送
 1. 使用清晰的提交信息（如 Conventional Commits `<type>(<scope>): <subject>`）。

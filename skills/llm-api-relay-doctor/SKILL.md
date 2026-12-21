@@ -1,6 +1,6 @@
 ---
 name: llm-api-relay-doctor
-version: 1.0.1
+version: 1.1.0
 description: >-
   针对 OpenAI / Anthropic 兼容大模型 API 端点与第三方中转站的低消耗连通性、协议与能力体检。
   适用于用户要求测试 API Base URL 和 Key、列出可用模型、验证模型是否真实支持流式输出、
@@ -14,9 +14,9 @@ description: >-
 
 ## 安全与配额护栏
 
-1. **绝不落盘明文 API Key**：不写进仓库文件、脚本或日志。通过环境变量（`API_KEY`）或交互式参数传入，输出报告中始终脱敏显示（`sk-***abcd`）。
-2. **保护用户配额**：严禁高并发轰炸中转站。串行执行最小探测（`max_tokens=1`，工具/思考链探测用 `max_tokens=16`），遇到 `401` / `403` / `429` 立即早停。
-3. **尊重限流**：遇到 HTTP `429` 时报告限流响应头并暂停，而不是反复重试。
+1. **绝不落盘明文 API Key**：不写进仓库文件、脚本或日志。优先通过环境变量（`API_KEY`）或 `--api-key-stdin` 传入（避免 `--api-key` 留进 shell 历史），输出报告中始终脱敏显示（`sk-***abcd`）。
+2. **保护用户配额**：严禁高并发轰炸中转站。串行执行最小探测（基础连通性用 `max_tokens=1`，OpenAI 工具/思考探测用 `max_tokens=24`/`32`；Anthropic 协议同样支持 `--check-tools`/`--check-thinking`/`--check-vision`，其中 `--check-thinking` 按官方约束使用 `budget_tokens=1024, max_tokens=1040`），遇到 `401` / `403` / `429` 立即早停。
+3. **尊重限流**：遇到 HTTP `429` 时自动提取并打印 `Retry-After` / `X-RateLimit-*` 响应头并立即早停，而不是反复重试。
 
 ## 诊断流程
 

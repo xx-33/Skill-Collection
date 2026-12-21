@@ -1,6 +1,6 @@
 ---
 name: work-style-task-execution
-version: 1.0.1
+version: 1.1.0
 description: >-
   实质性任务（读/写/改文件、执行命令、调用 API、系统操作）的个人工作风格与执行纪律。
   涵盖结论先行分级汇报、API 限流与并发控制、工具选择避坑、四级敏感操作风险门禁、受限权限
@@ -48,6 +48,7 @@ description: >-
 | 广泛代码库探索 | 委托独立探索/研究子代理 | 防止海量中间文件塞爆主对话上下文 |
 | Windows 注册表 / 服务 / 窗口枚举 | 优先使用 Python 标准库（`winreg` / `ctypes`） | 当受限 shell 或 PowerShell 策略拦截原生命令时，Python 更稳定 |
 | 含中文或空格路径下载 | 先下载到纯英文临时路径再移动 | 避免部分 CLI 工具处理非 ASCII 路径写文件失败 |
+| Windows 调用 Python 脚本 | 先探测 `py` / `python3` / `uv` | Windows 上 `python` 有时是 Microsoft Store 占位别名，会静默失败或退出码为 1 |
 
 ## 4. 敏感操作四级分级
 

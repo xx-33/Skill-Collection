@@ -1,6 +1,6 @@
 ---
 name: dsh-session-bulk-delete
-version: 1.0.0
+version: 1.0.1
 description: >-
   为 DeepSeek Harness（dsh，Electron + Cordis 插件架构）补齐「真正删除会话」和「批量删除会话」的完整方法：
   Host 端本地删除路由、会话右键菜单、工作区/会话右键跳转、侧栏「会话管理」面板（分组、搜索、筛选、多选、
@@ -55,13 +55,14 @@ Host 端提供真正的磁盘删除路由，客户端提供单删菜单和批量
 ```json
 {
   "name": "dsh-session-manager",
-  "version": "0.2.11",
+  "version": "0.1.0",
   "type": "module",
   "main": "lib/index.js",
   "exports": { ".": { "default": "./lib/index.js" }, "./client": "./client.js" },
   "dsh": { "client": { "platform": "web", "inject": [] } }
 }
 ```
+*(以上 `version` 仅为示例版本号，按实际迭代递增。)*
 
 在 `<DSH_HOME>/profiles/<profile>/cordis.patch.yml` 的 `- insert:` 列表里加：
 

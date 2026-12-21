@@ -1,6 +1,6 @@
 ---
 name: cross-agent-handoff
-version: 1.0.1
+version: 1.1.0
 description: >-
   跨 AI 编程工具（Codex、Claude Code、Antigravity、CodeBuddy、WorkBuddy、Cursor 等）的只读会话发现、
   上下文抽取与结构化任务交接。适用于用户要求读取另一个 AI 工具的近期对话并接力未完成任务、诊断上一个
@@ -31,9 +31,9 @@ description: >-
 | **Antigravity** | `~/.gemini/antigravity/brain/<uuid>/.system_generated/logs/transcript.jsonl` |
 | **CodeBuddy (CLI / IDE)** | `~/.codebuddy/projects/**/*.jsonl`、`%LOCALAPPDATA%/CodeBuddyExtension/Data/*/CodeBuddyIDE/*/history/` |
 | **WorkBuddy** | `~/.workbuddy/projects/**/*.jsonl` |
-| **通用 / 已迁移目录** | 跟随 Junction 目标路径（`os.path.realpath`），或向用户询问迁移后的数据根目录 |
+| **通用 / 已迁移目录** | 跟随 Junction 目标路径（`os.path.realpath`），或通过 `--extra-dir` 传入迁移后的数据根目录（注：Cursor 等专有 SQLite 格式需按实际库表单独只读查看） |
 
-运行配套的只读辅助脚本 [extract_recent_sessions.py](./scripts/extract_recent_sessions.py) 列出近期会话并抽取精简摘要：
+运行配套的只读辅助脚本 [extract_recent_sessions.py](./scripts/extract_recent_sessions.py) 列出近期会话（含 CodeBuddy IDE `history/` 及 Codex `state_*.sqlite` 线程索引只读预览；大文件 `> 2 MB` 自动快速预览前 256 KB）并抽取精简摘要：
 
 ```bash
 # 1) 列出检测到的工具中最近的 10 个会话（可加 --tool 筛选）

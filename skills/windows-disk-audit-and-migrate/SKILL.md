@@ -1,6 +1,6 @@
 ---
 name: windows-disk-audit-and-migrate
-version: 1.1.1
+version: 1.2.0
 description: >-
   安全的 Windows 磁盘空间审计、四级风险分类清理计划（A/B/C/D），以及通过校验拷贝 + NTFS
   目录联接（`mklink /J`）将大型应用/缓存/Agent 数据目录无损迁移出系统盘（C 盘）。适用于用户反馈
@@ -24,11 +24,12 @@ description: >-
 
 ### 第 1 步：只读磁盘审计
 
-运行配套的只读审计脚本 [audit_disk_usage.py](./scripts/audit_disk_usage.py)，检查磁盘剩余空间，并定位用户主目录、`AppData` 及常见缓存/包管理根目录下的大文件夹：
+运行配套的只读审计脚本 [audit_disk_usage.py](./scripts/audit_disk_usage.py)，自动列出全部可用盘符剩余空间（方便选定迁移目标盘），并扫描用户主目录、`AppData`、`ProgramData`、`Windows\Temp`、`SoftwareDistribution\Download`、`$Recycle.Bin`、系统核心目录（`Windows`、`Program Files`、`pagefile.sys` 等）以及与已用空间的对账差额：
 
 ```powershell
-python scripts/audit_disk_usage.py --drive C --top 20
+python scripts/audit_disk_usage.py --drive C --top 20 --max-depth 8
 ```
+*(若 Windows 下 `python` 指向 Microsoft Store 占位别名，改用 `py` 或 `python3`；大目录提示 `depth-capped` 时可加大 `--max-depth`。)*
 
 ### 第 2 步：输出 A / B / C / D 分级清理与迁移计划
 

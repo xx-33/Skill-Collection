@@ -1,6 +1,6 @@
 ---
 name: ppt-review-studio
-version: 1.0.1
+version: 1.1.0
 description: >-
   端到端 PPT 制作、真实渲染自检与逐页交互批注审阅工作流。适用于用户需要新建、重做、精修或
   迭代 PowerPoint（.pptx）演示文稿的场景——尤其是需要视觉核验、演讲备注与结构化反馈闭环的
@@ -29,7 +29,8 @@ description: >-
 
 - **留白与易扫读**：每页保持充足边距；优先使用简短要点、结构化卡片、时间线或对比栏，避免大段密文字。
 - **同色系层级**：从单一主强调色派生 2–3 个明暗阶，搭配清爽中性灰（标题 `#222222`、正文 `#4B5563`、浅卡片 `#F7F8FA`、细边框 `#E5E7EB`）。
-- **中文字体规范**：在 `python-pptx` 中渲染中日韩文字时，同时显式设置 `run.font.name` 与 XML 东亚字体节点（`<a:ea typeface="..."/>`），防止 PowerPoint / LibreOffice 静默回退到难看的默认衬线体。
+- **中文字体规范**：生成前先探测本机实际可用中文字体（Windows 常用 `Microsoft YaHei` / `Noto Sans SC`，Linux 确认已装中文字体再回退）。在 `python-pptx` 中渲染中日韩文字时，同时显式设置 `run.font.name` 与 XML 东亚字体节点（`<a:ea typeface="..."/>`），防止 PowerPoint / LibreOffice 静默回退到难看的默认衬线体。
+- **字号与密度下限**：正文默认不小于 `14pt`、备注/脚注不小于 `10–11pt`，单页正文要点控制在易扫读范围内（避免堆成 word 文档）；内容装不下时优先拆页而不是硬缩字号。
 - **干净图形与列表**：自定义卡片/徽章布局时移除多余默认项目符号（`<a:buNone/>`），并关闭沉重的默认阴影（`shape.shadow.inherit = False`）。
 - **同步演讲备注**：将简洁自然的口语化讲稿写入每页 `notes_slide.notes_text_frame`，确保画面与口播一致。
 

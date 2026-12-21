@@ -1,6 +1,6 @@
 ---
 name: repo-onboarding-guide
-version: 1.0.1
+version: 1.1.0
 description: >-
   面向陌生 GitHub 仓库、压缩包（.zip/.tar.gz）或交接代码库的零侵入侦察与通俗上手指南。
   适用于用户丢来一个不熟悉的仓库或压缩包，询问它是做什么的、本机能不能跑、怎么最快跑起来，
@@ -38,6 +38,7 @@ description: >-
 - **运行时版本**：例如要求 Python 3.10–3.11（3.13 会报错）、Node 20+、特定 CUDA 版本，或 Windows 上遇到仅限 Linux 的 shell 命令。
 - **硬件门槛**：例如本地 LLM/扩散模型权重需要 12–24 GB 显存而本机只有 4–8 GB——立即明确指出并给出可行替代方案（量化模型、CPU 回退或云端 API）。
 - **外部前置条件**：API Key、数据库服务、Docker 守护进程、浏览器驱动或付费接口。
+- **安装前安全快检**：执行 `npm install` / `pip install` 或运行陌生脚本前，快速扫一眼 `package.json` 的 `postinstall`/`preinstall`、`setup.py` 或一键安装脚本是否有可疑命令；Windows 下若 `python` 指向 Microsoft Store 占位别名，优先探测 `py`、`python3` 或 `uv`。
 
 ## 输出格式（精简通俗）
 

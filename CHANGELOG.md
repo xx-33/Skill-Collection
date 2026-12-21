@@ -5,6 +5,17 @@
 ## 2026-12-21
 
 ### Changed
+- **脚本与规范全面加固**：
+  - `llm-api-relay-doctor` (`1.1.0`)：`probe_relay.py` 补齐 Anthropic 协议的 tools/thinking/vision 探测、重复 `/v1/v1` 归一化、`429` 限流响应头提取与早停、基础探活改为 `max_tokens=1`、新增 `--api-key-stdin` 与 UTF-8 输出
+  - `windows-disk-audit-and-migrate` (`1.2.0`)：`audit_disk_usage.py` 输出全部盘符剩余空间，新增 `ProgramData`/`Windows`/`Program Files`/`$Recycle.Bin`/`pagefile.sys` 等系统目录扫描与已用空间对账、`--max-depth` 与深度截断提示
+  - `cross-agent-handoff` (`1.1.0`)：`extract_recent_sessions.py` 补齐 CodeBuddy IDE `history/` 与 Codex `state_*.sqlite` 只读索引发现、扩展密钥脱敏正则、大文件（`> 2 MB`）快速预览及 UTF-8 输出
+  - `safe-git-sync` (`1.1.0`)：`pre_push_check.py` 扩展敏感文件（`*.sqlite*`/`*.db`/`*.pfx`/`*.p8`/`config.local.*`）与密钥规则（Slack/npm/PyPI/腾讯云/阿里云），支持 `pre-push-ignore` 占位豁免、`origin/<branch>` 回退扫描与 UTF-8 输出
+  - `repo-onboarding-guide` (`1.1.0`)：增加依赖安装前安全快检与 Windows `python` 占位别名避坑
+  - `work-style-task-execution` (`1.1.0`)：工具表补充 Windows 下优先探测 `py`/`python3`/`uv`
+  - `product-ui-critique` (`1.1.0`)：输出模板新增独立的“减法清单”小节
+  - `ppt-review-studio` (`1.1.0`)：增加渲染前中文字体探测与正文最小字号/密度下限约束
+  - `interactive-ui-preview` (`1.1.0`)：交付前增加 4 项快速自检（零 JS 报错/无外链/对比度/无横向溢出）
+  - `dsh-session-bulk-delete` (`1.0.1`)：`package.json` 示例改为泛化占位版本 `0.1.0` 并外置注释保持 JSON 合法
 - 全部 Skill 文档中文化（保留命令、路径、参数与代码标识不变，便于阅读）：`cross-agent-handoff` (`1.0.1`)、`interactive-ui-preview` (`1.0.1`)、`llm-api-relay-doctor` (`1.0.1`)、`ppt-review-studio` (`1.0.1`)、`product-ui-critique` (`1.0.1`)、`repo-onboarding-guide` (`1.0.1`)、`safe-git-sync` (`1.0.1`)、`work-style-task-execution` (`1.0.1`，补全 frontmatter 中文描述)、`windows-disk-audit-and-migrate` (`1.1.1`)
 - `windows-disk-audit-and-migrate` (`1.1.0`)：要求 Step 2 清单末尾固定输出 A/B/C/D 各分类小计、全部类型总计（`A+B+C+D`）及与磁盘已用空间的对账说明
 
