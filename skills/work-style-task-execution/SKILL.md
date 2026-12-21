@@ -1,12 +1,10 @@
 ---
 name: work-style-task-execution
-version: 1.0.0
+version: 1.0.1
 description: >-
-  Personal work style and task execution discipline for substantive tasks
-  (reading/editing files, running commands, calling APIs, system operations).
-  Covers conclusion-first reporting, API rate-limit and concurrency control,
-  tool selection, four-tier risk gating, restricted-permission handling, and
-  checkpointing for long-running tasks. Skip for pure casual chat or simple Q&A.
+  实质性任务（读/写/改文件、执行命令、调用 API、系统操作）的个人工作风格与执行纪律。
+  涵盖结论先行分级汇报、API 限流与并发控制、工具选择避坑、四级敏感操作风险门禁、受限权限
+  处理以及长任务断点续传。跳过纯闲聊或简单问答。
 ---
 
 # Work Style & Task Execution

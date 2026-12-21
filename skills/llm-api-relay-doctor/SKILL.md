@@ -1,36 +1,26 @@
 ---
 name: llm-api-relay-doctor
-version: 1.0.0
+version: 1.0.1
 description: >-
-  Low-cost connectivity, protocol, and capability diagnostics for OpenAI- and
-  Anthropic-compatible LLM API endpoints and third-party relays. Use this skill
-  whenever the user asks to test an API Base URL and key, list available models,
-  verify whether models truly support streaming, tool calling, vision, or
-  reasoning/thinking fields, or troubleshoot HTTP 401/403/404/422/429 and TLS
-  failures. Skip for general coding tasks unrelated to diagnosing LLM endpoints.
+  针对 OpenAI / Anthropic 兼容大模型 API 端点与第三方中转站的低消耗连通性、协议与能力体检。
+  适用于用户要求测试 API Base URL 和 Key、列出可用模型、验证模型是否真实支持流式输出、
+  Tool Calling、识图或推理/思考链字段，或排查 HTTP 401/403/404/422/429 与 TLS 故障的场景。
+  不适用于与诊断 LLM 端点无关的常规编程任务。
 ---
 
-# LLM API Relay Doctor
+# LLM API 中转站体检医生
 
-Diagnose any OpenAI-compatible or Anthropic-compatible LLM endpoint or relay
-with **minimal token spend**, **zero plaintext secret persistence**, and
-**clear, actionable pass/fail tables**.
+以**最低 Token 消耗**、**零明文密钥落盘**和**清晰的通过/失败结论表**，诊断任意 OpenAI 或 Anthropic 兼容的大模型接口与第三方中转站。
 
-## Security & Quota Guardrails
+## 安全与配额护栏
 
-1. **Never persist plaintext API keys** in repository files, scripts, or logs.
-   Pass keys via environment variables (`API_KEY`) or interactive CLI arguments,
-   and always mask them in printed reports (`sk-***abcd`).
-2. **Protect user quota**: never flood a relay with high-concurrency probes.
-   Test sequentially with `max_tokens=1` (or `max_tokens=16` for tool/thinking
-   probes) and stop early on `401` / `403` / `429`.
-3. **Respect rate limits**: if HTTP `429` occurs, report the rate-limit headers
-   and pause rather than hammering retries.
+1. **绝不落盘明文 API Key**：不写进仓库文件、脚本或日志。通过环境变量（`API_KEY`）或交互式参数传入，输出报告中始终脱敏显示（`sk-***abcd`）。
+2. **保护用户配额**：严禁高并发轰炸中转站。串行执行最小探测（`max_tokens=1`，工具/思考链探测用 `max_tokens=16`），遇到 `401` / `403` / `429` 立即早停。
+3. **尊重限流**：遇到 HTTP `429` 时报告限流响应头并暂停，而不是反复重试。
 
-## Diagnostic Checklist
+## 诊断流程
 
-Run the bundled zero-dependency probe script [probe_relay.py](./scripts/probe_relay.py)
-(uses Python stdlib `urllib` only — no `pip install` needed):
+运行配套的零依赖探测脚本 [probe_relay.py](./scripts/probe_relay.py)（仅用 Python 标准库 `urllib`，无需 `pip install`）：
 
 ```bash
 # Linux / macOS
@@ -46,41 +36,33 @@ $env:API_KEY="sk-..."; python scripts/probe_relay.py `
   --check-stream --check-tools --check-thinking
 ```
 
-### What Gets Checked
-1. **Protocol & URL Normalization**:
-   - Distinguishes OpenAI Chat Completions (`/v1/chat/completions`), OpenAI
-     Responses (`/v1/responses`), and Anthropic Messages (`/v1/messages`).
-   - Detects common misconfigurations (missing `/v1`, duplicated `/v1/v1`,
-     trailing `/chat/completions` pasted into a Base URL field).
-2. **Model Catalog Discovery (`GET /v1/models`)**:
-   - Lists exposed model IDs (truncated cleanly if hundreds exist) and verifies
-     exact spelling of requested model names.
-3. **Minimal Inference Health (`max_tokens=1`)**:
-   - Measures HTTP status, round-trip latency (ms), and returned `model` field
-     (useful for detecting silent model aliasing on relays).
-4. **Optional Capability Probes (opt-in flags to save quota)**:
-   - `--check-stream`: validates real SSE `data: ...` streaming chunks.
-   - `--check-tools`: sends a tiny 1-tool schema to verify Function/Tool Calling
-     support (many relays advertise a model that silently drops or rejects
-     `tools`).
-   - `--check-thinking`: checks whether `reasoning_content` / `reasoning` fields
-     appear and whether `reasoning_effort` is accepted or returns `400`/`422`.
-   - `--check-vision`: sends a tiny 1×1 PNG data URI to confirm multimodal
-     `image_url` acceptance.
+### 检查项说明
+1. **协议与 URL 归一化**：
+   - 区分 OpenAI Chat Completions（`/v1/chat/completions`）、OpenAI Responses（`/v1/responses`）与 Anthropic Messages（`/v1/messages`）。
+   - 识别常见配置错误（缺少 `/v1`、重复 `/v1/v1`、把末尾 `/chat/completions` 误粘进 Base URL）。
+2. **模型目录探测（`GET /v1/models`）**：
+   - 列出暴露的模型 ID（数量上百时自动截断），并核验所请求的模型名是否拼写准确。
+3. **最小推理连通性（`max_tokens=1`）**：
+   - 测量 HTTP 状态码、往返延迟（ms）和响应中实际返回的 `model` 字段（可用于识别中转站静默换壳/别名映射）。
+4. **可选能力探测（按需加参数以省额度）**：
+   - `--check-stream`：验证真实 SSE `data: ...` 流式分片。
+   - `--check-tools`：发送极小的单工具 schema 验证 Function/Tool Calling 支持（很多中转站标称支持但实际会丢弃或拒绝 `tools`）。
+   - `--check-thinking`：检查是否返回 `reasoning_content` / `reasoning` 字段，以及 `reasoning_effort` 是被接受还是返回 `400`/`422`。
+   - `--check-vision`：发送极小的 1×1 PNG data URI 验证多模态 `image_url` 兼容性。
 
-## Common Error Triage Table
+## 常见报错排查表
 
-| Symptom / Code | Most Likely Root Cause | Concrete Fix |
+| 症状 / 状态码 | 最可能原因 | 具体修复 |
 | :--- | :--- | :--- |
-| `401 Unauthorized` / `USER_INACTIVE` | Invalid/revoked key, wrong auth header (`Bearer` vs `x-api-key`), or disabled relay account | Verify key & provider protocol (`--protocol anthropic` vs `openai`) |
-| `404 Not Found` | Base URL missing `/v1` or appended path twice (`/v1/v1/chat/completions`) | Normalize Base URL to `https://<host>/v1` |
-| `400` / `422` on `reasoning_effort` or `tools` | Upstream/relay rejects optional parameter | Strip unsupported parameter or disable thinking/tools for that model |
-| `429 Too Many Requests` | Rate limit or exhausted balance/quota | Check balance, reduce concurrency, wait 60s before re-testing |
-| `SSLError` / `Timeout` / `ConnectionReset` | Local proxy mismatch, unstable relay TLS, or blocked upstream | Test with/without proxy env vars (`HTTP_PROXY`/`HTTPS_PROXY`) |
+| `401 Unauthorized` / `USER_INACTIVE` | Key 无效/已吊销、鉴权头错误（`Bearer` vs `x-api-key`）或中转账号被禁用 | 核验 Key 与协议参数（`--protocol anthropic` vs `openai`） |
+| `404 Not Found` | Base URL 漏写 `/v1` 或路径重复（`/v1/v1/chat/completions`） | 将 Base URL 归一化为 `https://<host>/v1` |
+| 传 `reasoning_effort` 或 `tools` 报 `400` / `422` | 上游/中转拒绝该可选参数 | 移除不支持的参数或对该模型关闭思考/工具调用 |
+| `429 Too Many Requests` | 触发限流或余额/额度耗尽 | 检查余额、降低并发、等待 60s 后再试 |
+| `SSLError` / `Timeout` / `ConnectionReset` | 本地代理不匹配、中转 TLS 不稳或上游被拦截 | 切换/关闭代理环境变量（`HTTP_PROXY`/`HTTPS_PROXY`）交叉验证 |
 
-## Output Format
+## 输出格式
 
-Always conclude with:
-1. **One-line verdict** (usable / partially usable / blocked + root cause).
-2. **Compact Markdown result table**: Model | Status | Latency | Actual Returned Model | Stream | Tools | Thinking/Vision | Notes.
-3. **Ready-to-paste client config snippet** with the key placeholder `<YOUR_API_KEY>` (never echoing the raw secret).
+每次结尾必须包含：
+1. **一句话结论**（可用 / 部分可用 / 不可用 + 根本原因）。
+2. **紧凑 Markdown 结果表**：模型 | 状态 | 延迟 | 实际返回模型 | 流式 | 工具调用 | 思考/识图 | 备注。
+3. **可直接粘贴的客户端配置片段**，Key 位置使用占位符 `<YOUR_API_KEY>`（绝不回显明文密钥）。

@@ -1,118 +1,73 @@
 ---
 name: interactive-ui-preview
-version: 1.0.0
+version: 1.0.1
 description: >-
-  Prototype-first UI rendering and interaction workflow across any platform
-  (Web, Android, iOS, Desktop, Mini-Program). Use this skill whenever a task
-  involves creating a new screen/page, redesigning layout or visual hierarchy,
-  comparing UI alternatives (A/B options), refactoring interactive components
-  (modals, sheets, cards, forms, navigation), or when the user asks to preview
-  a visual design before touching production code. Skip for tiny copy edits,
-  minor single-line style tweaks, pure backend logic, or when the user
-  explicitly requests direct code changes without a preview.
+  跨平台通用的「可交互 UI 原型先行」渲染与交互工作流（Web、Android、iOS、桌面端、小程序）。
+  适用于新建页面/屏幕、重做布局或视觉层级、对比 UI 方案（A/B 方案）、重构交互组件
+  （弹窗、抽屉、底部面板、卡片、表单、导航），或用户希望在动业务代码前先看视觉效果的场景。
+  不适用于微小文案修改、单行样式微调、纯后端逻辑，或用户明确要求跳过预览直接改代码。
 ---
 
-# Interactive UI Preview (Prototype First, Code Second)
+# 可交互 UI 预览（原型先行，代码在后）
 
-Before modifying production source code or running slow build/compile/deploy
-cycles for non-trivial UI work, render a **high-fidelity, directly clickable
-interactive HTML prototype** so the user can inspect real visual layout and
-test real interactions first. Only translate the design into target-platform
-code after the user reviews and approves the preview.
+对于非微小的 UI 改动，在修改业务源码或跑漫长的构建/编译/部署之前，先渲染一份**高保真、可直接点击互动的单文件 HTML 原型**，让用户先直观检视真实布局和交互手势，确认后再 1:1 翻译到目标平台代码。
 
-## When to Trigger vs. Skip
+## 触发与跳过条件
 
-- **Trigger automatically** for:
-  - New screens, pages, dashboards, or multi-step flows
-  - Noticeable layout, spacing, alignment, theme, or visual hierarchy changes
-  - Design trade-offs where comparing 2–3 options side-by-side clarifies decisions
-  - Complex interactive components (bottom sheets, modals, popovers, collapsible
-    sections, multi-state cards, filters, forms, drawers)
-  - Any request containing "先看看效果", "先出样图", "先不改代码", "mock", or
-    "preview first"
-- **Skip** for:
-  - Small text/copy fixes, single-property tweaks, or obvious bug fixes with no
-    layout ambiguity
-  - Pure backend/data/logic changes
-  - Explicit user instruction to edit code directly without a preview
+- **自动触发**：
+  - 新建屏幕、页面、仪表盘或多步流程
+  - 明显的布局、间距、对齐、主题或视觉层级调整
+  - 需要并排对比 2–3 套设计方案做取舍
+  - 复杂交互组件（底部面板、弹窗、气泡框、可折叠区域、多态卡片、筛选器、表单、抽屉）
+  - 用户表述包含“先看看效果”、“先出样图”、“先不改代码”、“mock”、“preview first”
+- **跳过**：
+  - 微小文案改动、单个属性微调，或无布局歧义的明显 Bug 修复
+  - 纯后端/数据/逻辑变更
+  - 用户明确要求跳过预览、直接修改业务代码
 
-## Workflow
+## 工作流
 
-### Step 1: Freeze Production Code & Extract Real Context
+### 第 1 步：冻结业务代码并提取真实上下文
 
-Do **not** edit application source files, build scripts, or packages yet.
+**暂不**修改应用源码、构建脚本或依赖包。
 
-First, read the relevant existing UI files in the workspace (if modifying an
-existing product) to capture real design constraints:
-- **Target form factor & chrome**: mobile portrait viewport, desktop/responsive
-  web canvas, embedded widget, or overlay dialog
-- **Actual visual language**: existing palette, typography scale, border radii,
-  elevation/border style, icon style, and spacing rhythm
-- **Real content & edge cases**: realistic copy lengths, truncation boundaries,
-  badge/tag density, and actual states the component must handle
+若改动基于已有产品，先阅读相关 UI 源码以抓取真实设计约束：
+- **目标形态与外壳**：手机竖屏视口、桌面/响应式 Web 画布、嵌入式组件或浮层对话框
+- **真实视觉语言**：现有配色、字号层级、圆角、阴影/边框风格、图标风格和间距节奏
+- **真实内容与边界**：逼真的文案长度、截断边界、徽章/标签密度及组件需覆盖的真实状态
 
-Never produce a generic gray wireframe when real project context is available;
-match the product's real look and feel as closely as possible.
+有真实项目上下文时，严禁画简陋的通用灰框线稿；尽可能贴近产品的真实观感。
 
-### Step 2: Build a Self-Contained Interactive HTML Prototype
+### 第 2 步：构建自包含可交互 HTML 原型
 
-Generate a single, standalone `.html` preview file (place it in the agent's
-artifact directory when available, or a temporary preview path outside
-committed source trees so the working tree stays clean).
+生成一个独立的单文件 `.html` 预览（优先放在 Agent 产物目录或仓库外的临时预览路径，保持工作区干净）。
 
-#### Rendering & Packaging Rules
-- **Zero-build, self-contained**: All CSS and JavaScript live inline in the
-  single HTML file so it opens and runs instantaneously with no bundler.
-- **No fragile external assets**: Use crisp inline `<svg>` for all icons,
-  avatars, and illustrations; avoid external image URLs that may break or fail
-  offline/under CSP.
-- **Authentic container framing**:
-  - **Mobile UI (Android / iOS / Flutter / Mini-Program)**: render inside clean
-    phone-proportioned frames (`~330–375px` wide) with realistic status bar,
-    navigation header, safe-area bottom bar, and scrollable body.
-  - **Web / Desktop UI**: render in a responsive container with realistic header,
-    sidebar/grid proportions, and optional viewport width switcher when helpful.
-  - **Dialogs / Sheets / Popovers**: render over a dimmed realistic parent screen
-    so layering, contrast, and spatial balance are evaluated in context.
+#### 渲染与打包规则
+- **零构建、自包含**：所有 CSS 与 JavaScript 全部内联在单个 HTML 文件中，打开即用，无需打包器。
+- **无脆弱外部资源**：图标、头像和插画一律使用清晰的内联 `<svg>`，避免外链图片在离线或 CSP 下挂掉。
+- **真实容器外框**：
+  - **移动端 UI（Android / iOS / Flutter / 小程序）**：放进比例真实的手机外框（宽约 `330–375px`），带逼真状态栏、导航栏、安全区底栏和可滚动内容区。
+  - **Web / 桌面端 UI**：放进响应式容器，带真实顶栏、侧栏/栅格比例，必要时加视口宽度切换器。
+  - **弹窗 / 抽屉 / 气泡**：叠加在暗化的真实父页面上方，便于在上下文中评估层级、对比度和空间平衡。
 
-#### Interactive Mechanics (Tailor Strictly to the Task)
-Make the prototype **genuinely clickable and alive** — never a static poster.
-Wire up only the interactions that actually matter to the current design task:
-- **Design alternatives**: side-by-side panels or a top segmented switcher
-  (e.g., Option A vs. Option B) when comparing layouts or visual directions.
-- **Real component interactions**: clicking triggers opens the actual modal,
-  bottom sheet, dropdown, detail card, or context menu; clicking tabs, chips,
-  accordions, pagination/shuffle buttons, or toggles updates the view live.
-- **Relevant state simulation**: add compact controls to inspect states that
-  affect layout decisions (e.g., empty / populated / loading / error / long-text
-  truncation / theme or density variants) — omit irrelevant controls to keep
-  the review focused.
-- **Multi-screen flow when needed**: if a change spans 2–3 closely connected
-  views (e.g., main screen + detail view + settings drawer), place them side by
-  side on desktop (stacking cleanly on narrow screens) with shared interactive
-  state.
+#### 交互机制（紧扣当前任务）
+让原型**真正可点、有生命力**——不要做成静态海报，只接入与当前设计决策真正相关的交互：
+- **设计备选对比**：需要比较布局或视觉方向时，提供并排视图或顶部切换标签（如方案 A vs 方案 B）。
+- **真实组件交互**：点击触发器能真的打开弹窗、底部抽屉、下拉框、详情卡或右键菜单；点击标签页、筛选芯片、折叠项、翻页/换一换或开关能实时更新界面。
+- **相关状态模拟**：加少量紧凑控件以便检查影响布局决策的状态（如空态 / 有数据 / 加载中 / 错误 / 长文本截断 / 深浅色或密度切换）——省去无关控件，聚焦审阅重点。
+- **多屏流程**：改动跨 2–3 个强关联视图（如主屏 + 详情 + 设置抽屉）时，在桌面宽度并排展示（窄屏自动堆叠）并共享交互状态。
 
-### Step 3: Review & Rapid Iteration
+### 第 3 步：呈现预览与快速迭代
 
-Present the preview clearly to the user:
-1. Provide a clickable link (or rendered view) to the HTML prototype.
-2. Call out **which interactive elements can be clicked/toggled** inside the
-   prototype.
-3. Ask 1–3 concrete, high-signal decision questions (e.g., layout preference,
-   density, hierarchy, or interaction detail) instead of vague "how does this
-   look?".
-4. If the user requests visual or interaction adjustments, update the HTML
-   prototype first (seconds per turn) until the user confirms the direction.
+向用户清晰展示原型：
+1. 提供可点击的 HTML 原型链接（或内联渲染视图）。
+2. 点明原型里**哪些交互元素可以点击/切换**。
+3. 提出 1–3 个具体、高信噪比的决策问题（例如布局偏好、密度、层级或交互细节），避免泛泛问“觉得怎么样”。
+4. 若用户要求调整视觉或交互，优先秒级更新 HTML 原型，直到方向敲定。
 
-### Step 4: 1:1 Implementation Handoff
+### 第 4 步：1:1 落地实现
 
-Once the user approves the prototype:
-- Translate the finalized visual hierarchy, spacing proportions, color tokens,
-  icon geometry, and interaction states **faithfully into the project's actual
-  stack** (React, Vue, SwiftUI, Jetpack Compose, Android Views, Flutter, CSS,
-  etc.).
-- Verify edge cases surfaced during prototyping (text overflow, alignment
-  rails, contrast, modal/sheet layering, responsive behavior) in the real
-  implementation.
-- Build, test, or package only after the implementation matches the approved
-  prototype.
+用户确认原型后：
+- 将敲定的视觉层级、间距比例、颜色 Token、图标几何和交互状态**忠实翻译到项目真实技术栈**（React、Vue、SwiftUI、Jetpack Compose、Android Views、Flutter、CSS 等）。
+- 在真实实现中复核原型阶段暴露的边界问题（文字溢出、对齐基线、对比度、弹窗/抽屉层级、响应式表现）。
+- 仅在实现与确认原型对齐后，再执行构建、测试或打包。

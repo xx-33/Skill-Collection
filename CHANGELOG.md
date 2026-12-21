@@ -5,6 +5,7 @@
 ## 2026-12-21
 
 ### Changed
+- 全部 Skill 文档中文化（保留命令、路径、参数与代码标识不变，便于阅读）：`cross-agent-handoff` (`1.0.1`)、`interactive-ui-preview` (`1.0.1`)、`llm-api-relay-doctor` (`1.0.1`)、`ppt-review-studio` (`1.0.1`)、`product-ui-critique` (`1.0.1`)、`repo-onboarding-guide` (`1.0.1`)、`safe-git-sync` (`1.0.1`)、`work-style-task-execution` (`1.0.1`，补全 frontmatter 中文描述)、`windows-disk-audit-and-migrate` (`1.1.1`)
 - `windows-disk-audit-and-migrate` (`1.1.0`)：要求 Step 2 清单末尾固定输出 A/B/C/D 各分类小计、全部类型总计（`A+B+C+D`）及与磁盘已用空间的对账说明
 
 ## 2026-12-10

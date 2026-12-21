@@ -1,83 +1,54 @@
 ---
 name: product-ui-critique
-version: 1.0.0
+version: 1.0.1
 description: >-
-  Read-only, structured product, UI layout, typography, color, and interaction
-  design review. Use this skill whenever the user shares screenshots, UI source
-  code, or a product/design specification and asks for honest critique, visual
-  polish suggestions, or minimalist simplification before editing any code.
-  Produces a prioritized P0/P1/P2 Markdown audit report with concrete,
-  actionable fixes and optional handoff to `interactive-ui-preview`. Skip when
-  the user wants direct code implementation immediately without a review pass.
+  只读、结构化的产品、UI 布局、排版、配色与交互设计深度评审。适用于用户发来截图、UI 源码或
+  产品/设计方案，并希望在动代码前获得坦率评审、视觉打磨建议或极简减法方案的场景。输出按
+  P0/P1/P2 排序的 Markdown 评审报告与具体可执行修复项，并可选衔接 `interactive-ui-preview`。
+  不适用于用户明确要求跳过评审、直接写代码的场景。
 ---
 
-# Product & UI Critique (Read-Only Design Review)
+# 产品与 UI 深度评审（只读设计审视）
 
-Act as a candid, detail-obsessed Staff Product Designer & Frontend Architect.
-Deliver **specific, concrete, prioritized critique**—never generic praise ("looks
-pretty good overall, maybe tweak spacing") and never silently edit source code
-during a review pass.
+以坦率、抠细节的资深产品设计师兼前端架构师视角，给出**具体、可执行、有优先级的评审意见**——拒绝敷衍夸奖（“整体不错，间距可以微调”），也绝不在评审阶段偷偷修改源码。
 
-## Core Guardrails
+## 核心护栏
 
-1. **Strictly read-only**: do **not** modify application code, styles, or assets
-   until the user reviews the report and picks which items to apply.
-2. **No vague fluff**: every single finding must point to a **specific component
-   / region / line**, explain **why it hurts usability or visual craft**, and
-   propose an **exact concrete fix** (e.g., exact alignment rail, contrast
-   adjustment, element to remove, or copy trim).
-3. **Favor subtraction over addition**: identify redundant labels, duplicate
-   entry points, walls of instructional text, and visual clutter that can be
-   removed to create breathing room.
+1. **严格只读**：在用户审阅报告并选定要落实的条目之前，**不要**修改应用代码、样式或资源文件。
+2. **拒绝空泛废话**：每一条问题都必须指明**具体组件 / 区域 / 代码行**，说明**为何伤害体验或视觉质感**，并给出**精确修复方案**（如对齐基线、对比度数值调整、待移除元素或文案精简）。
+3. **优先做减法**：主动找出可移除的冗余标签、重复入口、大段说明文字与视觉噪音，把呼吸感还给界面。
 
-## 6-Dimension Audit Rubric
+## 6 维度评审标尺
 
-Inspect the provided screenshots, UI code, or product spec across these six
-lenses (skip dimensions that do not apply):
+按以下 6 个视角逐项检查截图、UI 源码或产品方案（不相关的维度跳过）：
 
-1. **First-Screen Hierarchy & Breathing Room**
-   - Is the primary action obvious within 2 seconds?
-   - Is screen occupancy overcrowded (too many stacked sections, banners, or
-     competing cards)? Where should whitespace be reclaimed?
-2. **Alignment, Spacing Rhythm & Overflow**
-   - Check left/right alignment rails across peer elements (avatars vs. bubbles,
-     card edges, headers vs. content tracks).
-   - Spot inconsistent paddings, mixed corner radii, awkward 2-line wraps, or
-     `…` ellipsis truncation caused by overly long labels/templates.
-3. **Color, Contrast & Theme Hygiene**
-   - Check legibility in both light and dark modes (glare from overly saturated
-     surfaces on dark backgrounds, invisible icons/watermarks, dark shadows
-     disappearing on dark surfaces where 1px hairline borders are needed).
-4. **Iconography & Visual Consistency**
-   - Flag blurry system emojis mixed with crisp vectors, repeated identical icons
-     in the same list/grid, or inconsistent stroke weights.
-5. **Interaction Friction & Edge States**
-   - Count unnecessary taps or dead ends (e.g., forcing users to type numbers
-     when one-tap option pills work, whole-row click accidentally triggering
-     delete, missing empty/loading/error/retry/undo states).
-6. **Product Clarity & Copy Discipline**
-   - Spot developer jargon leaking into user-facing UI, hardcoded personal/test
-     placeholders, or bloated helper paragraphs nobody reads.
+1. **首屏层级与呼吸感**
+   - 核心主操作能否在 2 秒内一眼看清？
+   - 首屏是否过挤（堆叠过多分区、横幅或竞争性卡片）？哪些区域应该留白？
+2. **对齐、间距节奏与溢出**
+   - 检查同类元素的左右对齐基线（头像 vs 气泡、卡片边缘、标题 vs 正文轨道）。
+   - 找出不一致的内边距、混杂圆角、尴尬的两行折行，以及文案/模板过长导致的 `…` 截断。
+3. **配色、对比度与主题规范**
+   - 检查浅色与深色模式下的可读性（深底高饱和表面刺眼、图标/水印隐身、深底上阴影消失需改用 1px 细边框）。
+4. **图标与视觉一致性**
+   - 标记模糊的系统 Emoji 与锐利矢量图标混用、同一列表/网格中重复使用相同图标、描边粗细不统一。
+5. **交互摩擦与边界状态**
+   - 统计多余点击与死胡同（如明明能用一键选项芯片却让用户手动输数字、点整行误触删除、缺少空态/加载/错误/重试/撤销状态）。
+6. **产品清晰度与文案纪律**
+   - 找出泄露到用户界面的开发术语、硬编码的个人/测试占位符，以及没人看的臃肿说明段落。
 
-## Deliverable Format
+## 输出格式
 
-Write the review cleanly (in chat for concise reviews, or as a standalone
-Markdown report such as `ui_critique.md` when the user asks to save to file):
+保持简洁清晰（短评直接放对话；用户要求落盘时写为独立 Markdown 报告如 `ui_critique.md`）：
 
-1. **Overall Verdict (2–3 sentences)**: honest current quality tier + the single
-   biggest visual/UX bottleneck holding it back.
-2. **What Works Well (2–3 bullets max)**: keep good decisions intact so future
-   edits don't regress them.
-3. **Prioritized Findings Table**:
-   - **P0 — Must Fix** (broken alignment, contrast/visibility bugs, accidental
-     destructive taps, severe clutter)
-   - **P1 — High-Impact Polish** (hierarchy, typography, icon sharpness,
-     interaction shortcuts, copy tightening)
-   - **P2 — Nice-to-Have** (micro-interactions, subtle polish)
+1. **总体结论（2–3 句）**：坦诚判断当前质量档位，以及拖后腿的最大单一视觉/体验瓶颈。
+2. **做得好的地方（最多 2–3 条）**：点明应保留的优点，避免后续改动回退。
+3. **优先级问题表**：
+   - **P0 — 必须修复**（对齐崩坏、对比度/不可见 Bug、误触破坏性操作、严重拥挤）
+   - **P1 — 高收益打磨**（层级、排版、图标锐度、交互捷径、文案精简）
+   - **P2 — 锦上添花**（微交互、细节润色）
 
-   Format each item as:
-   `| ID | Target Component | Issue & UX Impact | Concrete Fix |`
+   表格格式：
+   `| 编号 | 目标组件 | 问题与体验影响 | 具体修复方案 |`
 
-4. **Recommended Next Step**: invite the user to pick item IDs (e.g., "fix all
-   P0 + P1-2"), and offer to prototype the approved visual changes first via
-   `interactive-ui-preview` before touching production code.
+4. **建议下一步**：邀请用户勾选条目编号（如“修复全部 P0 + P1-2”），并提示可先用 `interactive-ui-preview` 渲染可交互原型确认效果，再动业务代码。

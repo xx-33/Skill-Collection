@@ -1,92 +1,65 @@
 ---
 name: cross-agent-handoff
-version: 1.0.0
+version: 1.0.1
 description: >-
-  Read-only cross-agent session discovery, context extraction, and structured
-  task handoff across AI coding tools (Codex, Claude Code, Antigravity,
-  CodeBuddy, WorkBuddy, Cursor, etc.). Use this skill whenever the user asks to
-  read another AI tool's recent chat history and continue/take over an
-  unfinished task, diagnose what another agent did wrong, or generate a clean
-  handoff brief before switching models or hitting quota limits. Skip when
-  staying within the same conversation with no external session history involved.
+  跨 AI 编程工具（Codex、Claude Code、Antigravity、CodeBuddy、WorkBuddy、Cursor 等）的只读会话发现、
+  上下文抽取与结构化任务交接。适用于用户要求读取另一个 AI 工具的近期对话并接力未完成任务、诊断上一个
+  Agent 哪里做错了，或在切换模型/耗尽额度前生成精简交接简报的场景。不适用于无外部会话历史参与的同会话任务。
 ---
 
-# Cross-Agent Handoff (Seamless Multi-Tool Task Takeover)
+# 跨 Agent 任务交接（无缝多工具接力）
 
-When a user hits a quota limit, encounters a stuck agent, or switches to a
-stronger model in another AI tool, never read raw multi-megabyte session logs
-into the context window. Instead, **discover → stream-extract → verify actual
-workspace state → produce a compact Handoff Brief → resume cleanly**.
+当用户触发额度上限、遇到卡死的 Agent 或打算切到其他工具里更强的模型时，严禁把几 MB 的原始会话日志直接塞进上下文窗口。标准做法是：**定位会话 → 流式抽取 → 核验真实工作区状态 → 生成精简交接简报 → 干净续跑**。
 
-## Core Guardrails
+## 核心护栏
 
-1. **Strictly read-only on foreign session stores**: never modify, repair, or
-   delete another agent's database, JSONL log, or state files during handoff.
-2. **Never dump raw logs into context**: session JSONL files frequently contain
-   megabytes of tool stdout, file snapshots, and base64 images. Always stream
-   and filter with a local script first.
-3. **Auto-redact secrets**: mask any API keys, tokens, or credentials matching
-   common secret prefixes before summarizing.
-4. **Trust disk over chat claims**: after reading what the previous agent
-   *claimed* it did, always verify actual workspace files (`git status`,
-   `git diff`, file timestamps) before continuing.
+1. **对外部会话存储严格只读**：交接期间绝不修改、修复或删除其他 Agent 的数据库、JSONL 日志或状态文件。
+2. **禁止把原始日志倾倒进上下文**：会话 JSONL 通常包含数 MB 的工具 stdout、文件快照和 base64 图片，必须先用本地脚本流式过滤抽取。
+3. **自动脱敏密钥**：汇总前先遮蔽所有匹配常见密钥前缀的 API Key、Token 或凭证。
+4. **信磁盘不信嘴**：读完上一个 Agent **声称**完成了什么之后，动手前必须先核验真实工作区文件（`git status`、`git diff`、文件时间戳）。
 
-## Workflow
+## 工作流
 
-### Step 1: Locate Target Tool's Recent Sessions
+### 第 1 步：定位目标工具的近期会话
 
-Check standard user-home paths **and resolve symlinks / Windows junctions**
-(users often migrate large `.codex`, `.codebuddy`, `.workbuddy`, or `.gemini`
-folders to secondary drives):
+检查常见用户主目录路径，**并解析符号链接 / Windows Junction**（用户常把 `.codex`、`.codebuddy`、`.workbuddy` 或 `.gemini` 等大目录迁到副盘）：
 
-| Tool | Common Local Session Locations |
+| 工具 | 常见本地会话位置 |
 | :--- | :--- |
-| **Codex (OpenAI)** | `~/.codex/sessions/**/*.jsonl`, `~/.codex/archived_sessions/`, `~/.codex/state_*.sqlite` (`threads` table) |
+| **Codex (OpenAI)** | `~/.codex/sessions/**/*.jsonl`、`~/.codex/archived_sessions/`、`~/.codex/state_*.sqlite`（`threads` 表） |
 | **Claude Code** | `~/.claude/projects/**/*.jsonl` |
 | **Antigravity** | `~/.gemini/antigravity/brain/<uuid>/.system_generated/logs/transcript.jsonl` |
-| **CodeBuddy (CLI / IDE)** | `~/.codebuddy/projects/**/*.jsonl`, `%LOCALAPPDATA%/CodeBuddyExtension/Data/*/CodeBuddyIDE/*/history/` |
+| **CodeBuddy (CLI / IDE)** | `~/.codebuddy/projects/**/*.jsonl`、`%LOCALAPPDATA%/CodeBuddyExtension/Data/*/CodeBuddyIDE/*/history/` |
 | **WorkBuddy** | `~/.workbuddy/projects/**/*.jsonl` |
-| **Generic / Migrated** | Follow junction targets (`os.path.realpath`) or ask user for the migrated data root if not in `~` |
+| **通用 / 已迁移目录** | 跟随 Junction 目标路径（`os.path.realpath`），或向用户询问迁移后的数据根目录 |
 
-Use the bundled read-only helper script [extract_recent_sessions.py](./scripts/extract_recent_sessions.py)
-to list recent sessions and extract a compact transcript of the matching session:
+运行配套的只读辅助脚本 [extract_recent_sessions.py](./scripts/extract_recent_sessions.py) 列出近期会话并抽取精简摘要：
 
 ```bash
-# 1) List the 10 most recent sessions across detected tools (or filter by --tool)
+# 1) 列出检测到的工具中最近的 10 个会话（可加 --tool 筛选）
 python scripts/extract_recent_sessions.py --list --tool codex --limit 10
 
-# 2) Extract a clean, redacted digest of a specific session file (last 20 turns)
+# 2) 抽取指定会话文件的干净脱敏摘要（最近 20 轮）
 python scripts/extract_recent_sessions.py --file "/path/to/session.jsonl" --max-turns 20
 ```
 
-### Step 2: Reconstruct Ground Truth (Chat + Workspace Cross-Check)
+### 第 2 步：还原真相（对话 + 工作区交叉核验）
 
-Extract only the high-signal turns (user goals, key decisions, final assistant
-conclusions, error tracebacks, and modified file paths), then immediately
-cross-check against the live workspace:
-- Run `git status --short` / `git diff --stat` (or inspect file modification
-  times if not a Git repo).
-- Flag any mismatch where the previous agent claimed a fix or test passed, yet
-  the file on disk does not match or has regressions.
+只提取高信噪比轮次（用户目标、关键决策、助手最终结论、报错堆栈、改动文件路径），然后立刻对照真实工作区核验：
+- 运行 `git status --short` / `git diff --stat`（非 Git 仓库则查看文件修改时间）。
+- 标出所有“上一个 Agent 声称已修好或测试通过，但磁盘文件不符或存在回归”的不一致点。
 
-### Step 3: Output a Compact Handoff Brief Before Acting
+### 第 3 步：动手前先输出精简交接简报
 
-Present a concise 5-part Handoff Brief (10–20 lines max) before writing code:
-1. **Original Goal**: what the user is actually trying to achieve.
-2. **Completed & Verified**: changes confirmed on disk and working.
-3. **Broken / Unfinished / Regressions**: exact failure points or rough spots
-   left by the previous agent.
-4. **Active Constraints**: user preferences, environment quirks, or files that
-   must not be touched.
-5. **Immediate Next Step**: the exact first action to take now.
+写代码前先给出 5 段式精简交接简报（不超过 10–20 行）：
+1. **原始目标**：用户真正想达成的事。
+2. **已完成且已核验**：磁盘确认存在且正常工作的改动。
+3. **损坏 / 未完成 / 回归点**：上一个 Agent 留下的确切问题位置。
+4. **当前约束**：用户偏好、环境怪癖，以及不能碰的文件。
+5. **下一步动作**：现在立刻要执行的第一个具体操作。
 
-If the user explicitly instructed "take over and finish it now", proceed right
-into execution after printing the brief; if they asked to inspect/evaluate
-first, pause for confirmation.
+若用户已明确指令“接手并直接完成”，输出简报后立即进入执行；若用户要求先查看/评估，则暂停等待确认。
 
-### Step 4: Outbound Handoff (Before Leaving a Session)
+### 第 4 步：对外交接（离开当前会话前）
 
-When the user asks to prepare a handoff for another tool or teammate, write a
-clean markdown file (e.g., `HANDOFF.md` in scratch/workspace) containing the
-same 5 sections plus exact build/test commands and absolute file paths, with
-all secrets redacted.
+当用户要求为其他工具或队友准备交接文档时，输出一份干净的 Markdown 文件（如 scratch/工作区下的 `HANDOFF.md`），包含相同的 5 个部分外加精确的构建/测试命令和文件绝对路径，并脱敏所有密钥。

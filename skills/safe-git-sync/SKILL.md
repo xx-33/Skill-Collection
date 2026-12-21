@@ -1,92 +1,77 @@
 ---
 name: safe-git-sync
-version: 1.0.0
+version: 1.0.1
 description: >-
-  Bidirectional safe Git synchronization covering both safe pull (preserving
-  local uncommitted environment config files when remote modifies or blanks
-  them) and safe commit/push (blocking leaked secrets, local config files,
-  mismatched author identity, wrong remote/branch, and accidental force-push).
-  Use this skill whenever `git pull` fails due to local config conflicts, when
-  merging remote schema changes into local configs, or before committing and
-  pushing changes to any public or shared Git repository. Skip for read-only
-  `git status`/`git log` inspection.
+  双向安全 Git 同步闭环：既涵盖安全拉取（远端修改或清空配置项时保留本地未提交的环境配置），
+  也涵盖安全提交与推送（自动拦截泄露的密钥、本地配置文件、错误作者身份、错误远端/分支和误强推）。
+  适用于 `git pull` 因本地配置冲突失败、需要将远端新增配置字段合并到本地，或向任何公开/共享
+  Git 仓库提交推送前的场景。不适用于只读的 `git status`/`git log` 查看。
 ---
 
-# Safe Git Sync (Safe Pull + Safe Commit & Push)
+# 安全 Git 同步（安全拉取 + 安全提交与推送）
 
-A complete two-way safety discipline for Git repositories:
-- **Part 1 — Safe Pull**: pull remote updates without losing local environment
-  configs (endpoints, local settings) or breaking on locked log files / hanging
-  credential helpers.
-- **Part 2 — Safe Commit & Push**: prevent leaking secrets, staging local
-  config/temp files, exposing personal/work Git author identity on public repos,
-  or accidentally force-pushing.
+一套完整的双向 Git 仓库安全规范：
+- **第一部分 — 安全拉取**：拉取远端更新时不丢失本地环境配置（接口地址、本地设置），避开锁定日志和凭据弹窗卡死坑位。
+- **第二部分 — 安全提交与推送**：防止泄露密钥、误暂存本地配置/临时文件、在公开仓库暴露个人/工作邮箱，或误操作强制推送。
 
 ---
 
-## Part 1: Safe Pull (Keep Local Environment Config)
+## 第一部分：安全拉取（保留本地环境配置）
 
-Use this flow when `git pull` fails with (or pre-flight shows)
-`Your local changes would be overwritten by merge` **and**
-`git log --oneline origin/<branch>..HEAD` is empty (no unpushed local commits;
-if unpushed commits exist, stop and switch to commit/stash + rebase/merge).
+当 `git pull` 报错（或预检显示）`Your local changes would be overwritten by merge` **且** `git log --oneline origin/<branch>..HEAD` 为空（本地无未推送提交；若存在未推送提交，立即停止并改用 commit/stash + rebase/merge）时使用本流程。
 
-### 1.1 Read-Only Reconnaissance
+### 1.1 只读侦察
 ```bash
 cd <repo>
 git fetch origin
-git log --oneline HEAD..origin/<branch>          # Commits behind remote
-git log --oneline origin/<branch>..HEAD          # MUST be empty for reset flow
-git diff --name-status HEAD...origin/<branch>    # Files modified remotely
-git status --short                               # Uncommitted local files
-git diff -- <config-file>                        # Local edits
-git diff HEAD...origin/<branch> -- <config-file> # Remote edits
+git log --oneline HEAD..origin/<branch>          # 落后远端的提交
+git log --oneline origin/<branch>..HEAD          # 走 reset 流程时必须为空
+git diff --name-status HEAD...origin/<branch>    # 远端改动的文件
+git status --short                               # 本地未提交文件
+git diff -- <config-file>                        # 本地改动
+git diff HEAD...origin/<branch> -- <config-file> # 远端改动
 ```
 
-Classify overlapping files:
-- **Local environment config** (`config.json`, `.env`, `application.yml`) → back up.
-- **Logs / traces / CRLF-only diffs** → safe to discard.
-- **Remote cleared values, no new keys** → restore backup after pull.
-- **Remote added new non-empty keys/sections** → use recursive merge (Step 1.5)
-  so new schema fields are kept alongside local values.
+对重叠文件分类处理：
+- **本地环境配置**（`config.json`、`.env`、`application.yml`）→ 先备份。
+- **日志 / 追踪文件 / 纯 CRLF 换行差异** → 可安全丢弃。
+- **远端清空了值、无新增字段** → 拉取后直接恢复备份。
+- **远端新增了非空字段/区块** → 使用递归合并（步骤 1.5），在保留本地值的同时纳入新字段。
 
-### 1.2 Verified Timestamped Backup
+### 1.2 带时间戳的校验备份
 ```bash
 cp <config-file> "<config-file>.$(date +%Y%m%d).bak"
 ls -la "<config-file>.$(date +%Y%m%d).bak"
 ```
 
-### 1.3 Reset Conflicting Local Edits (Inform User First)
+### 1.3 重置冲突的本地改动（先告知用户）
 ```bash
 git checkout -- .
 ```
-- **Locked runtime log file pitfall (Windows)**: if a running process locks a
-  tracked log file (e.g. `logs/app.log`) and `git checkout -- .` / `reset --hard`
-  fails with `unable to unlink old ...: Invalid argument`, exclude it:
+- **Windows 运行时日志文件被锁坑位**：如果运行中的进程锁定了受跟踪的日志文件（如 `logs/app.log`），导致 `git checkout -- .` / `reset --hard` 报 `unable to unlink old ...: Invalid argument`，将其排除：
   ```bash
   git checkout origin/<branch> -- . ':!logs/app.log'
   git update-ref HEAD origin/<branch>
   ```
 
-### 1.4 Pull Remote Updates
+### 1.4 拉取远端更新
 ```bash
 git pull --ff-only
 ```
-- **Credential-helper hang pitfall**: in non-interactive shells, disable GUI
-  credential prompts:
+- **凭据助手弹窗卡死坑位**：在非交互式终端中禁用 GUI 凭据提示：
   ```bash
   GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never git fetch origin
   ```
-- **Specific stable cutoff** (optional):
+- **指定稳定截止日期**（可选）：
   ```bash
   TARGET=$(git rev-list -1 --before="YYYY-MM-DD 00:00 +0800" origin/<branch>)
   git checkout "$TARGET" -- .
   git update-ref HEAD "$TARGET"
   ```
 
-### 1.5 Restore or Recursively Merge Local Config
-- No new remote keys: `cp "<config-file>.$(date +%Y%m%d).bak" <config-file>`.
-- Remote added new JSON keys/sections:
+### 1.5 恢复或递归合并本地配置
+- 远端无新增字段：`cp "<config-file>.$(date +%Y%m%d).bak" <config-file>`。
+- 远端新增了 JSON 字段/区块：
   ```python
   import json
 
@@ -109,59 +94,44 @@ git pull --ff-only
       json.dump(merge_missing(local_cfg, remote_cfg), f, ensure_ascii=False, indent=2)
   print("Added top-level keys:", added_top)
   ```
-- Verify the restored config parses cleanly and remind the user **never to stage
-  or commit** that modified local config file.
+- 校验恢复后的配置文件能否正常解析，并提醒用户**绝不要暂存或提交**该本地环境配置文件。
 
 ---
 
-## Part 2: Safe Commit & Push (Anti-Leak & Identity Guard)
+## 第二部分：安全提交与推送（防泄密与身份守卫）
 
-Run this gate before **every** `git commit` and `git push`—especially on public
-or team-shared repositories.
+在**每一次** `git commit` 和 `git push` 之前执行此门禁——尤其是公开或团队共享仓库。
 
-### 2.1 Stage Explicitly (Never Blind `git add .`)
-- Stage only intentional target files (`git add <file1> <file2>`).
-- Verify no local env configs (`.env`, `config.json`, `*.bak`), logs, caches
-  (`__pycache__/`, `.DS_Store`, `Thumbs.db`), or huge binaries slipped into the
-  index:
+### 2.1 显式暂存（严禁盲目 `git add .`）
+- 仅暂存明确要提交的目标文件（`git add <file1> <file2>`）。
+- 确认本地环境配置（`.env`、`config.json`、`*.bak`）、日志、缓存（`__pycache__/`、`.DS_Store`、`Thumbs.db`）或大二进制文件未混入暂存区：
   ```bash
   git status --short
   ```
-- If a local config file was accidentally staged, unstage it immediately without
-  losing local edits: `git reset HEAD -- <config-file>`.
+- 若误暂存了本地配置文件，立即取消暂存且不丢失本地修改：`git reset HEAD -- <config-file>`。
 
-### 2.2 Run Automated Pre-Push Audit Script
-Run the bundled zero-dependency checker [pre_push_check.py](./scripts/pre_push_check.py):
+### 2.2 运行自动推送前审计脚本
+运行配套的零依赖检查脚本 [pre_push_check.py](./scripts/pre_push_check.py)：
 
 ```bash
 python scripts/pre_push_check.py --repo . --public
 ```
-(Omit `--public` for private/internal corporate repos where work email is expected.)
+（对于需要保留工作邮箱的私有/公司内网仓库，省略 `--public`。）
 
-What it verifies automatically:
-1. **Remote & branch confirmation**: prints exact `origin` URL and target branch.
-2. **Author / Committer identity check**: inspects effective `user.name` and
-   `user.email`; warns or fails if a public repo is about to inherit a corporate
-   email instead of a repo-local anonymous identity (e.g.,
-   `git config user.name "<handle>"` and
-   `git config user.email "<handle>@users.noreply.github.com"`).
-3. **Dangerous filename check**: flags staged `.env*`, `*.bak`, `*.pem`,
-   `*.key`, `*.keystore`, `*.p12`, `id_rsa*`, `__pycache__`, `.DS_Store`.
-4. **Secret & private-data regex scan**: scans staged diff (`git diff --cached`)
-   and unpushed commits (`origin/<branch>..HEAD`) for API keys (`sk-`, `ghp_`,
-   `AIza`, `AKIA`, JWTs), `password=` assignments, and private RFC1918 IPs.
+脚本会自动核验以下 4 项：
+1. **远端与分支确认**：输出精确的 `origin` URL 和目标分支。
+2. **作者/提交者身份检查**：检测当前生效的 `user.name` 和 `user.email`；若公开仓库即将继承公司邮箱而非仓库局部匿名身份（如 `git config user.name "<handle>"`、`git config user.email "<handle>@users.noreply.github.com"`），立即告警或拦截。
+3. **危险文件名检查**：拦截已暂存的 `.env*`、`*.bak`、`*.pem`、`*.key`、`*.keystore`、`*.p12`、`id_rsa*`、`__pycache__`、`.DS_Store`。
+4. **密钥与隐私正则扫描**：扫描暂存区差异（`git diff --cached`）及未推送提交（`origin/<branch>..HEAD`）中的 API Key（`sk-`、`ghp_`、`AIza`、`AKIA`、JWT）、`password=` 赋值和内网 RFC1918 IP。
 
-### 2.3 Commit, Inspect Log, and Push Safely
-1. Commit with a clear message (e.g. Conventional Commits `<type>(<scope>): <subject>`).
-2. Always inspect the actual commit author and file list before pushing:
+### 2.3 提交、核验日志并安全推送
+1. 使用清晰的提交信息（如 Conventional Commits `<type>(<scope>): <subject>`）。
+2. 推送前务必核验实际提交作者和文件清单：
    ```bash
    git log -1 --stat --format=fuller
    ```
-3. Push without force by default:
+3. 默认不使用强制推送：
    ```bash
    git push origin <branch>
    ```
-4. **Force-push gate**: never run `git push --force` unless the user explicitly
-   requests history rewriting (e.g. scrubbing an accidental leak). Always warn
-   first, prefer `--force-with-lease` on shared branches, and verify remote state
-   afterward.
+4. **强制推送门禁**：除非用户明确要求重写历史（例如清除误提交的敏感信息），否则绝不运行 `git push --force`。动手前必须先警告风险，共享分支优先用 `--force-with-lease`，事后核验远端状态。
