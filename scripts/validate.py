@@ -79,18 +79,52 @@ def parse_semver(text: str):
     return (int(vm.group(1)), int(vm.group(2)), int(vm.group(3)))
 
 
-def check_script_version_alignment(repo_root: Path, errors: list):
-    """Enforce AGENTS.md rule: changing skills/<name>/scripts/* requires version bump + CHANGELOG entry."""
-    base_ref = ""
-    if run(["git", "rev-parse", "--verify", "origin/main"], cwd=repo_root).returncode == 0:
+def resolve_alignment_base_ref(repo_root: Path):
+    """Resolve git base ref for script-change version alignment across CI and local workflows."""
+    in_ci = os.environ.get("GITHUB_ACTIONS", "").lower() == "true"
+
+    # 1) GitHub Actions pull_request target branch
+    gh_base = os.environ.get("GITHUB_BASE_REF", "").strip()
+    if gh_base:
+        cand = f"origin/{gh_base}"
+        if run(["git", "rev-parse", "--verify", f"{cand}^{{commit}}"], cwd=repo_root).returncode == 0:
+            return cand, in_ci
+
+    # 2) GitHub Actions push event `before` SHA (covers multi-commit pushes)
+    gh_event_path = os.environ.get("GITHUB_EVENT_PATH", "").strip()
+    if gh_event_path and Path(gh_event_path).is_file():
+        try:
+            ev = json.loads(Path(gh_event_path).read_text(encoding="utf-8"))
+            before_sha = str(ev.get("before") or "").strip()
+            if before_sha and before_sha != ZERO_SHA:
+                if run(["git", "rev-parse", "--verify", f"{before_sha}^{{commit}}"], cwd=repo_root).returncode == 0:
+                    return before_sha, in_ci
+        except Exception:
+            pass
+
+    # 3) Local dirty working tree or unpushed commits ahead of origin/main
+    if run(["git", "rev-parse", "--verify", "origin/main^{commit}"], cwd=repo_root).returncode == 0:
         head_sha = run(["git", "rev-parse", "HEAD"], cwd=repo_root).stdout.strip()
         orig_sha = run(["git", "rev-parse", "origin/main"], cwd=repo_root).stdout.strip()
         dirty = bool(run(["git", "status", "--porcelain"], cwd=repo_root).stdout.strip())
         if dirty or head_sha != orig_sha:
-            base_ref = "origin/main"
-    if not base_ref and run(["git", "rev-parse", "--verify", "HEAD~1"], cwd=repo_root).returncode == 0:
-        base_ref = "HEAD~1"
+            return "origin/main", in_ci
+
+    # 4) Fallback to parent commit HEAD~1
+    if run(["git", "rev-parse", "--verify", "HEAD~1^{commit}"], cwd=repo_root).returncode == 0:
+        return "HEAD~1", in_ci
+
+    return "", in_ci
+
+
+def check_script_version_alignment(repo_root: Path, errors: list):
+    """Enforce AGENTS.md rule: changing skills/<name>/scripts/* requires version bump + CHANGELOG entry."""
+    base_ref, in_ci = resolve_alignment_base_ref(repo_root)
     if not base_ref:
+        if in_ci:
+            errors.append(
+                "CI could not resolve a git base revision for version alignment (ensure actions/checkout uses fetch-depth: 0)"
+            )
         return
 
     diff_res = run(["git", "-c", "core.quotepath=false", "diff", "--name-only", base_ref], cwd=repo_root)
@@ -125,14 +159,45 @@ def check_script_version_alignment(repo_root: Path, errors: list):
             errors.append(f"Modified scripts in 'skills/{sname}/scripts/' without recording `{sname}` in top CHANGELOG.md section")
 
 
+CLAUDE_INTEGRATION_PATTERNS = [
+    ("~/.claude or .claude directory path", re.compile(r"(?:~|/|\\)\.claude\b", re.I)),
+    ("Claude Code integration target", re.compile(r"\bclaude\s+code\b", re.I)),
+    ("'claude' tool target key", re.compile(r"""['"]claude['"]\s*:""", re.I)),
+]
+
+
+def check_no_claude_integration(repo_root: Path, errors: list):
+    """Enforce repo-wide ban on CLAUDE.md, .claude paths, and Claude Code targets across docs, skills/, and scripts/."""
+    self_path = Path(__file__).resolve()
+    for p in sorted(repo_root.rglob("*")):
+        if not p.is_file() or ".git" in p.parts:
+            continue
+        if p.name.lower() == "claude.md":
+            errors.append(f"Prohibited file exists: {p.relative_to(repo_root)}")
+            continue
+        if p.resolve() == self_path:
+            continue
+        if p.suffix.lower() not in (".md", ".py", ".yml", ".yaml", ".sh", ".json"):
+            continue
+        rel_norm = p.relative_to(repo_root).as_posix()
+        txt = p.read_text(encoding="utf-8", errors="replace")
+        for idx, line in enumerate(txt.splitlines(), 1):
+            # AllowAGENTS.md rule line that explicitly documents what patterns are banned
+            if rel_norm == "AGENTS.md" and "禁止" in line:
+                continue
+            for label, pat in CLAUDE_INTEGRATION_PATTERNS:
+                if pat.search(line):
+                    errors.append(f"Prohibited {label} in {rel_norm}:{idx}")
+            if rel_norm != "AGENTS.md" and re.search(r"\bclaude\.md\b", line, re.I):
+                errors.append(f"Prohibited CLAUDE.md reference in {rel_norm}:{idx}")
+
+
 def validate_metadata(repo_root: Path, update_readme: bool = False):
     skills_dir = repo_root / "skills"
     readme_path = repo_root / "README.md"
     readme = readme_path.read_text(encoding="utf-8")
     errors = []
-
-    if (repo_root / "CLAUDE.md").exists():
-        errors.append("CLAUDE.md must not exist in this repository (prohibited by repo policy)")
+    check_no_claude_integration(repo_root, errors)
 
     if not skills_dir.is_dir():
         raise SystemExit("Missing skills/ directory")
@@ -183,8 +248,6 @@ def validate_metadata(repo_root: Path, update_readme: bool = False):
             errors.append(f"Missing or empty frontmatter 'description' in {skill_md}")
         elif "Keywords:" not in fm:
             errors.append(f"Missing English 'Keywords:' trigger hints in frontmatter 'description' of {skill_md}")
-        if re.search(r"\bclaude\b", text, flags=re.I):
-            errors.append(f"Prohibited 'Claude' reference found in {skill_md}")
 
         expected_link = f"./skills/{d.name}/SKILL.md"
         if expected_link not in readme:
@@ -638,6 +701,40 @@ def run_regression_tests(repo_root: Path):
             p_dsh = run(["node", "-e", harness])
             assert p_dsh.returncode == 0, f"dsh snippet failed: {p_dsh.stderr}"
             print("PASS: dsh-session-bulk-delete (ModuleLoader factory snippet executes cleanly)")
+
+        # --- 8. Version alignment & CI shallow-clone failure guard ---
+        ver_repo = tmp / "ver_repo"
+        (ver_repo / "skills/demo/scripts").mkdir(parents=True)
+        assert run(["git", "init", "-b", "main"], cwd=ver_repo).returncode == 0
+        assert run(["git", "config", "user.name", "tester"], cwd=ver_repo).returncode == 0
+        assert run(["git", "config", "user.email", "12345+tester@users.noreply.github.com"], cwd=ver_repo).returncode == 0
+        (ver_repo / "CHANGELOG.md").write_text("# Changelog\n\n## 2026-12-21\n- init\n", encoding="utf-8")
+        (ver_repo / "skills/demo/SKILL.md").write_text("---\nname: demo\nversion: 1.0.0\ndescription: demo Keywords: test\n---\n", encoding="utf-8")
+        (ver_repo / "skills/demo/scripts/run.py").write_text("x = 1\n", encoding="utf-8")
+        assert run(["git", "add", "."], cwd=ver_repo).returncode == 0
+        assert run(["git", "commit", "-m", "c1"], cwd=ver_repo).returncode == 0
+
+        # Shallow 1-commit repo in GITHUB_ACTIONS=true must NOT silently skip when base ref is missing
+        old_ga = os.environ.get("GITHUB_ACTIONS")
+        os.environ["GITHUB_ACTIONS"] = "true"
+        try:
+            ci_errs = []
+            check_script_version_alignment(ver_repo, ci_errs)
+            assert any("fetch-depth: 0" in e for e in ci_errs), f"Expected CI shallow-clone error, got {ci_errs}"
+        finally:
+            if old_ga is None:
+                os.environ.pop("GITHUB_ACTIONS", None)
+            else:
+                os.environ["GITHUB_ACTIONS"] = old_ga
+
+        # Modifying script without bumping version or updating CHANGELOG must record 2 alignment errors
+        (ver_repo / "skills/demo/scripts/run.py").write_text("x = 2\n", encoding="utf-8")
+        assert run(["git", "add", "."], cwd=ver_repo).returncode == 0
+        assert run(["git", "commit", "-m", "c2"], cwd=ver_repo).returncode == 0
+        v_errs = []
+        check_script_version_alignment(ver_repo, v_errs)
+        assert len(v_errs) == 2, f"Expected 2 alignment errors (version + changelog), got {v_errs}"
+        print("PASS: version alignment & CI shallow-clone guard (9/9 test suites)")
 
     print("\nALL VALIDATION AND REGRESSION TESTS PASSED.")
 
