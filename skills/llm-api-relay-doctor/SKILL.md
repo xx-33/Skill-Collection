@@ -1,6 +1,6 @@
 ---
 name: llm-api-relay-doctor
-version: 1.2.0
+version: 1.3.0
 description: >-
   针对 OpenAI / Anthropic 兼容大模型 API 端点与第三方中转站的低消耗连通性、协议与能力体检。
   适用于用户要求测试 API Base URL 和 Key、列出可用模型、验证模型是否真实支持流式输出、
@@ -14,9 +14,10 @@ description: >-
 
 ## 安全与配额护栏
 
-1. **绝不落盘明文 API Key**：不写进仓库文件、脚本或日志。优先通过环境变量（`API_KEY`）或 `--api-key-stdin` 传入（避免 `--api-key` 留进 shell 历史），输出报告中始终脱敏显示（`sk-***abcd`）。
-2. **保护用户配额**：严禁高并发轰炸中转站。串行执行最小探测（基础连通性默认 `max_tokens=1`，遇到 OpenAI 推理模型拒绝 `max_tokens` 时自动回退 `max_completion_tokens=16`；OpenAI 工具/思考探测用最小预算；Anthropic 协议同样支持 `--check-tools`/`--check-thinking`/`--check-vision`，其中 `--check-thinking` 按官方约束使用 `budget_tokens=1024, max_tokens=1040`），遇到 `401` / `403` / `429` 立即早停。
+1. **绝不落盘或回显明文 API Key**：不写进仓库文件、脚本或日志。优先通过环境变量（`API_KEY`，缺失时自动回退 `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`）或 `--api-key-stdin` 传入（避免 `--api-key` 留进 shell 历史）。脚本不仅脱敏报告头部（如 `sk-1***abcd`），还会主动抹除服务端错误响应体与异常文本里回显的完整/URL 编码 Key。
+2. **保护用户配额**：严禁高并发轰炸中转站。串行执行最小探测（基础连通性默认 `max_tokens=1`，遇到 OpenAI 推理模型拒绝 `max_tokens` 时自动回退 `max_completion_tokens=16`；Anthropic `--check-thinking` 按官方约束使用 `budget_tokens=1024, max_tokens=1040`）。`GET /models` 返回 `401` / `429` 时立即早停（`403` 时保留对显式 `--models` 的单次核验，因部分受限 Key 仅禁用列模型接口）；模型请求遇到 `401` / `403` / `429` 立即早停。
 3. **尊重限流**：遇到 HTTP `429` 时自动提取并打印 `Retry-After` / `X-RateLimit-*` 响应头并立即早停，而不是反复重试。
+4. **可脚本化退出码**：全部模型失败或 `/models` 返回 `401`/`429` 时返回退出码 `2`；附加 `--strict` 时只要有任意模型失败即返回 `2`。
 
 ## 诊断流程
 
@@ -45,10 +46,10 @@ $env:API_KEY="sk-..."; py "<SKILL_DIR>/scripts/probe_relay.py" `
 3. **最小推理连通性（`max_tokens=1`）**：
    - 测量 HTTP 状态码、往返延迟（ms）和响应中实际返回的 `model` 字段（可用于识别中转站静默换壳/别名映射）。
 4. **可选能力探测（按需加参数以省额度）**：
-   - `--check-stream`：验证真实 SSE `data: ...` 流式分片。
-   - `--check-tools`：发送极小的单工具 schema 验证 Function/Tool Calling 支持（很多中转站标称支持但实际会丢弃或拒绝 `tools`）。
-   - `--check-thinking`：检查是否返回 `reasoning_content` / `reasoning` 字段，以及 `reasoning_effort` 是被接受还是返回 `400`/`422`。
-   - `--check-vision`：发送极小的 1×1 PNG data URI 验证多模态 `image_url` 兼容性。
+   - `--check-stream`：验证真实 SSE `data: ...` 流式分片，并检查 `Content-Type: text/event-stream`。
+   - `--check-tools`：发送极小的单工具 schema，解析真实 JSON 结构（`tool_calls` 非空数组 / Anthropic `content[].type == "tool_use"`）防空字段误报；若报 `400`/`422` 会把脱敏后的报错原因写入备注。
+   - `--check-thinking`：解析真实 JSON 字段（非空 `reasoning_content`/`reasoning` 或 Anthropic `thinking`/`redacted_thinking` 块）防 `null` 误报，并保留脱敏报错原因。
+   - `--check-vision`：发送极小的 1×1 PNG data URI 验证多模态 `image_url` 兼容性，失败时写入脱敏报错原因。
 
 ## 常见报错排查表
 

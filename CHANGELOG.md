@@ -5,12 +5,23 @@
 ## 2026-12-21
 
 ### Added
-- **跨工具本地一键挂载与仓库自保护**：
-  - `scripts/sync_local.py`：零依赖将本仓通用 Skill 通过 NTFS Junction（Windows 免管理员）或软链（macOS/Linux）一键挂载到 Antigravity、Claude Code、Codex、CodeBuddy、WorkBuddy，默认备份旧拷贝不丢数据，并支持 `--sync-work-style-rule` 将 `work-style-task-execution` 同步至全局常驻规则文件
-  - `scripts/setup_repo.py` 与 `.githooks/`：一键配置本仓匿名 Git 身份并启用 `pre-commit` / `pre-push` 自动安全门禁
+- **本地与 CI 统一质检入口 + 挂载增强**：
+  - `scripts/validate.py`：从 `.github/workflows/validate.yml` 抽出约 300 行内嵌 Python，本地与 CI 共用同一校验入口，支持 `--update-readme` 自动同步技能总数，并新增覆盖全部 P0/P1 修复的回归测试
+  - `scripts/sync_local.py`：零依赖将本仓通用 Skill 通过 NTFS Junction（Windows 免管理员）或软链（macOS/Linux）一键挂载到 Antigravity、Claude Code、Codex、CodeBuddy、WorkBuddy；新增 `--prune` 清理指向本仓的失效死链、`--sync-work-style-rule` 自动跳过重复挂载 `work-style-task-execution`（防双重加载）、`--only` 拼错技能名报错提示
+  - `scripts/setup_repo.py` 与 `.githooks/`：一键配置本仓匿名 Git 身份并启用 `pre-commit`（`--mode staged` 快速只扫暂存区）与 `pre-push`（`--mode push --refs-stdin --remote` 精确扫待推送分支/新远端）自动门禁
 
 ### Changed
-- **边界漏洞修复与多端体验升级**：
+- **全面审计修复（P0 安全/失效 Bug + P1 可用性 + 结构瘦身）**：
+  - `safe-git-sync` (`1.3.0`)：`pre_push_check.py` 启用 `-c core.quotepath=false` 与 `-z` NUL 分隔彻底封堵中文/非 ASCII 敏感文件名绕过，改用 `%x1f` 分隔符修复作者名含 `|` 跳过身份校验，新增 `--mode {all,staged,push}`、`--remote`、`--refs-stdin`（修复推送非当前分支与第二新建远端漏扫），禁用外部 diff / `noprefix` 干扰，扩展 Stripe/GitLab/DB URL/Bearer/ENCRYPTED & DSA PEM/无引号 `.env` 赋值及 `credentials.json`/`.envrc` 等文件检测，修复同行占位 IP 掩盖真实内网 IP
+  - `cross-agent-handoff` (`1.3.0`)：`extract_recent_sessions.py` 新增 Antigravity 真实 `USER_INPUT` / `PLANNER_RESPONSE` + `args` 工具调用解析（修复此前 0 轮输出），补齐 JSON 引号键名、`Bearer +/=`、`x-api-key`、`cookie`、DB URL、PEM 块与 Stripe/GitLab 密钥脱敏，改用 `Path.as_uri()` 修复 Windows `#` 路径 SQLite URI 失败，支持行首 UTF-8 BOM 与大文件末尾 `ai-title` 提取，未知 `--tool` 报错退出，并如实提示 `dsh` `.zstd` 与 CodeBuddy IDE `.json` 非 JSONL 存储
+  - `llm-api-relay-doctor` (`1.3.0`)：`probe_relay.py` 新增 `scrub_key()` 抹除错误体与异常中的完整/URL 编码 Key 回显，改为 JSON 结构校验彻底消除 `tool_calls: []` 与 `reasoning_content: null` 误报，`GET /models` 返回 `401`/`429` 立即早停，保留能力探测 `400`/`422` 脱敏报错摘要，检查 SSE `Content-Type`，支持 `OPENAI_API_KEY`/`ANTHROPIC_API_KEY` 回退，全部失败时返回退出码 `2`（另提供 `--strict`）
+  - `windows-disk-audit-and-migrate` (`1.4.0`)：`audit_disk_usage.py` 将 `<100MB` 虚拟/只读盘改为 MB 显示避免误读为 `0.00 GB / 100.0%`，排除 OneDrive 仅云端占位文件，单次遍历统计 `Windows\Temp` 与更新缓存，隔离 `Users` 兄弟账户异常，记录用户目录超大单文件，不存在盘符返回退出码 `1`；`SKILL.md` 的 `robocopy` 补上 `/XJ` 并增加 NTFS/空间预检、`/L` 干跑核对命令、回滚命令及 PowerShell 5.1 删除 `.pre-migrate-bak` Junction 警告
+  - `ppt-review-studio` (`1.3.0`)：`build_preview_studio.py` 修复链式 `.replace()` 占位符冲突、缺失 `--pptx` 与缺失 Pillow 静默失败告警、RGBA 转 JPEG 透明背景变黑、清空批注无确认、`Alt+←`/输入框误触翻页与硬编码 16:9 比例限制，并补全引号转义
+  - `dsh-session-bulk-delete` (`1.0.3`)：修复 `SKILL.md` 中 `window.__ModuleLoader__.load` 示例未声明 `exports`/`module` 导致的 `ReferenceError`；加固 `implementation.md` 的 `inject` 声明、`sameOrigin` 校验（限制 loopback + 缺 Origin 时校验自定义头）、`Array`/`Set` 兼容、先删目录再清理工作区记账防僵尸目录、超限请求体 `finish` 后销毁连接与仅在当前会话真正删除成功时重载页面
+  - `interactive-ui-preview` (`1.2.0`)：明确无浏览器工具时如实标注仅做静态检查，避免口头宣称“零报错”
+  - `repo-onboarding-guide` (`1.2.0`)：解压前先只读检查压缩包清单、解压体积与 `..` 路径穿越
+  - `AGENTS.md` / `README.md`：维护准则与安全红线收口至 `AGENTS.md` 作为唯一真相源，精简 `README.md` 聚焦目录与安装，并与 `sync_local.py` 实际支持工具列表对齐
+- **早期边界修复与文档中文化**（`2e43794` / `16e5714` / `69714d5` / `71b3681`）：
   - `safe-git-sync` (`1.2.0`)：`pre_push_check.py` 修复新仓库首次推送 / 新建无上游分支漏扫已提交内容的问题（回退 `HEAD --not --remotes`），补齐未推送提交的危险文件名扫描与 Committer（`%ce`）身份核验，放行 `.env.example`/`.sample`/`.template`，新增 `github_pat_`、`hf_` 与飞书/钉钉/企微/Slack Webhook 识别；文档补充 Windows PowerShell 等价命令与 `<SKILL_DIR>` 路径规范
   - `llm-api-relay-doctor` (`1.2.0`)：`probe_relay.py` 修复 `429` 限流信息含 `|` 导致 Markdown 表格错位的问题，新增 OpenAI 推理模型 `max_completion_tokens` 自动回退重试与标准 SDK `User-Agent`（防 WAF 误拦 `403`）
   - `windows-disk-audit-and-migrate` (`1.3.0`)：`audit_disk_usage.py` 补齐目标盘全部顶层自定义目录、`Users` 下其他账户/`Public` 目录及 `AppData\LocalLow` 扫描，修复审计非系统盘（`--drive D`）时混入 C 盘用户目录的对账错位，并区分 NTFS 硬链接共享差额

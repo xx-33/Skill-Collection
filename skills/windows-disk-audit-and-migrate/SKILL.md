@@ -1,6 +1,6 @@
 ---
 name: windows-disk-audit-and-migrate
-version: 1.3.0
+version: 1.4.0
 description: >-
   安全的 Windows 磁盘空间审计、四级风险分类清理计划（A/B/C/D），以及通过校验拷贝 + NTFS
   目录联接（`mklink /J`）将大型应用/缓存/Agent 数据目录无损迁移出系统盘（C 盘）。适用于用户反馈
@@ -28,8 +28,9 @@ description: >-
 
 ```powershell
 py "<SKILL_DIR>/scripts/audit_disk_usage.py" --drive C --top 20 --max-depth 8
+# 可选参数：--drive D（审计副盘）、--skip-system（仅扫用户目录，更快）、--min-mb 200
 ```
-*(若未安装 `py` 启动器则改用 `python3` / `python`；大目录提示 `depth-capped` 时可加大 `--max-depth`。)*
+*(若未安装 `py` 启动器则改用 `python3` / `python`；大目录提示 `depth-capped` 时可加大 `--max-depth`。小容量/虚拟盘会以 MB 显示避免误读为 `0.00 GB / 100.0%`，OneDrive 仅云端占位文件会被自动排除出本地占用。)*
 
 ### 第 2 步：输出 A / B / C / D 分级清理与迁移计划
 
@@ -58,13 +59,24 @@ py "<SKILL_DIR>/scripts/audit_disk_usage.py" --drive C --top 20 --max-depth 8
 
 将大体积工具/应用目录从 `C:\Users\<user>\<dir>` 迁至 `<TARGET_DRIVE>\<dest>\<dir>`（例如 `D:\MigratedData\<dir>`）时：
 
+0. **前置检查（目标盘空间与文件系统）**：
+   - 确认目标盘剩余空间大于源目录体积（预留至少 20% 缓冲）。
+   - 确认目标盘为 **NTFS**（`Get-Volume -DriveLetter D | Select-Object FileSystem`）；`exFAT` / `FAT32` **不支持** `mklink /J`。
+   - **特殊目录避坑**：
+     - 不要把 `.ssh`、凭证库或强 ACL 目录（如 `AppData\Local\Packages`）直接用 `/COPY:DAT` 搬运（会丢失 NTFS ACL 权限）；
+     - WSL / Docker 的 `ext4.vhdx` 优先用官方迁移命令（`wsl --export/--import` 或 Docker Desktop 设置页）；
+     - 避免对 OneDrive 同步目录或 Windows 已知文件夹（桌面/文档/下载）手工建 Junction（请用系统“位置”页签迁移）。
 1. **彻底关闭对应程序**，并确认无残留进程占用文件锁（`Get-Process` / 任务管理器）。
-2. **带校验拷贝**（严禁直接跨盘 `Move-Item`，一旦中断会留下撕裂状态）：
+2. **带校验拷贝**（严禁直接跨盘 `Move-Item`，也**务必加上 `/XJ`** 防止穿透目录内部已有的 Junction/软链导致体积暴涨或死循环）：
    ```powershell
-   robocopy "C:\Users\<user>\<dir>" "D:\MigratedData\<dir>" /E /COPY:DAT /DCOPY:DAT /R:2 /W:2 /MT:8 /NFL /NDL
+   robocopy "C:\Users\<user>\<dir>" "D:\MigratedData\<dir>" /E /XJ /COPY:DAT /DCOPY:DAT /R:2 /W:2 /MT:8 /NFL /NDL
    ```
    确认 `robocopy` 退出码 `< 8`（0–7 表示正常/成功；`>= 8` 表示拷贝出错，**立即中止**）。
-3. **核对源目录与目标目录的文件数量及总字节数**。
+3. **核对源目录与目标目录的文件数量及总字节数**（排除内部联接）：
+   ```powershell
+   robocopy "C:\Users\<user>\<dir>" "D:\MigratedData\<dir>" /E /XJ /L /NJH /NFL /NDL
+   ```
+   确认摘要行中 `Files` 与 `Bytes` 两侧一致且 `Failed` 为 `0`、`Mismatch` 为 `0`。
 4. **将原目录改名作为回滚安全网**（先不要删！）：
    ```powershell
    Rename-Item "C:\Users\<user>\<dir>" "<dir>.pre-migrate-bak"
@@ -74,7 +86,13 @@ py "<SKILL_DIR>/scripts/audit_disk_usage.py" --drive C --top 20 --max-depth 8
    cmd /c mklink /J "C:\Users\<user>\<dir>" "D:\MigratedData\<dir>"
    ```
 6. **验证程序正常启动**且能看到全部历史记录与设置。
-7. **仅在用户确认一切正常后**，才删除 `.pre-migrate-bak` 目录以释放 C 盘空间。
+   - **若验证失败需立即回滚**（先关闭程序）：
+     ```powershell
+     cmd /c rmdir "C:\Users\<user>\<dir>"   # 仅移除联接本身，不删目标盘数据
+     Rename-Item "C:\Users\<user>\<dir>.pre-migrate-bak" "<dir>"
+     ```
+7. **仅在用户确认一切正常后**，才删除 `.pre-migrate-bak` 目录以释放 C 盘空间：
+   - **PowerShell 5.1 重要警告**：若 `.pre-migrate-bak` 内部含有 Junction/符号链接，PS 5.1 的 `Remove-Item -Recurse` 有穿透误删目标数据的历史风险；删除前先检查内部联接（`dir /AL /S "C:\Users\<user>\<dir>.pre-migrate-bak"`），确认安全后再用 `cmd /c rmdir /s /q` 清理。
 
 ### 第 4 步：最终空间核验
 

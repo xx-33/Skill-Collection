@@ -3,13 +3,13 @@
 """
 Zero-dependency LLM API / Relay health & capability prober (Python stdlib only).
 
-Reads API key from API_KEY environment variable, --api-key-stdin, or --api-key,
-never writes keys to disk, and probes sequentially with minimal token budgets
-(auto-falling back to max_completion_tokens for OpenAI reasoning models) to
-protect user quota.
+Reads API key from API_KEY (or OPENAI_API_KEY / ANTHROPIC_API_KEY) env var,
+--api-key-stdin, or --api-key, never writes keys to disk, scrubs echoed keys
+from every error message, validates JSON response structures instead of raw
+substrings, and probes sequentially with minimal token budgets to protect quota.
 
 Usage:
-  API_KEY="sk-..." python probe_relay.py \
+  API_KEY="your-api-key" py probe_relay.py \
     --base-url "https://api.example.com/v1" \
     --models "deepseek-chat,gpt-4o-mini" \
     --check-stream --check-tools
@@ -22,6 +22,7 @@ import re
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 
@@ -58,8 +59,28 @@ def mask_key(k: str) -> str:
     return f"{k[:4]}***{k[-4:]}"
 
 
+def scrub_key(text: str, api_key: str) -> str:
+    """Redact any echoed plaintext or URL-encoded API key from server/exception messages."""
+    out = str(text or "")
+    if not api_key:
+        return out
+    masked = mask_key(api_key)
+    out = out.replace(api_key, masked)
+    quoted = urllib.parse.quote(api_key, safe="")
+    if quoted and quoted != api_key:
+        out = out.replace(quoted, masked)
+    return out
+
+
 def sanitize_md_cell(text: str) -> str:
     return " ".join(str(text or "").split()).replace("|", "\\|")
+
+
+def short_error_snippet(raw: str, api_key: str, limit: int = 60) -> str:
+    cleaned = scrub_key(" ".join(str(raw or "").split()), api_key)
+    if len(cleaned) > limit:
+        return cleaned[: limit - 1] + "…"
+    return cleaned
 
 
 def normalize_base_url(url: str):
@@ -86,6 +107,59 @@ def extract_rate_limit_info(headers) -> str:
         if k.lower() in RATE_LIMIT_HEADERS:
             found.append(f"{k}: {v}")
     return "; ".join(found)
+
+
+def has_openai_tool_call(raw: str) -> bool:
+    try:
+        obj = json.loads(raw)
+    except Exception:
+        return False
+    for choice in (obj.get("choices") or []):
+        msg = choice.get("message") if isinstance(choice, dict) else None
+        if isinstance(msg, dict):
+            tc = msg.get("tool_calls")
+            if isinstance(tc, list) and len(tc) > 0:
+                return True
+            if isinstance(msg.get("function_call"), dict) and msg["function_call"].get("name"):
+                return True
+    return False
+
+
+def has_openai_reasoning(raw: str) -> bool:
+    try:
+        obj = json.loads(raw)
+    except Exception:
+        return False
+    for choice in (obj.get("choices") or []):
+        msg = choice.get("message") if isinstance(choice, dict) else None
+        if isinstance(msg, dict):
+            rc = msg.get("reasoning_content")
+            if isinstance(rc, str) and rc.strip():
+                return True
+            rs = msg.get("reasoning")
+            if (isinstance(rs, str) and rs.strip()) or (isinstance(rs, (dict, list)) and len(rs) > 0):
+                return True
+    return False
+
+
+def has_anthropic_block(raw: str, block_types: tuple) -> bool:
+    try:
+        obj = json.loads(raw)
+    except Exception:
+        return False
+    for block in (obj.get("content") or []):
+        if not isinstance(block, dict):
+            continue
+        btype = block.get("type")
+        if btype == "tool_use" and "tool_use" in block_types:
+            return True
+        if btype == "thinking" and "thinking" in block_types:
+            if isinstance(block.get("thinking"), str) and block["thinking"].strip():
+                return True
+        if btype == "redacted_thinking" and "redacted_thinking" in block_types:
+            if block.get("data"):
+                return True
+    return False
 
 
 def http_json(url: str, headers: dict, payload=None, timeout: int = 20):
@@ -118,6 +192,8 @@ def probe_stream(url: str, headers: dict, payload: dict, timeout: int = 20):
     t0 = time.perf_counter()
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
+            ctype = str(resp.headers.get("Content-Type") or "").lower()
+            is_sse_ctype = "text/event-stream" in ctype
             chunks = 0
             for raw_line in resp:
                 line = raw_line.decode("utf-8", errors="replace").strip()
@@ -126,7 +202,9 @@ def probe_stream(url: str, headers: dict, payload: dict, timeout: int = 20):
                     if chunks >= 2 or "[DONE]" in line:
                         break
             ms = int((time.perf_counter() - t0) * 1000)
-            return resp.status == 200 and chunks > 0, f"HTTP {resp.status} ({ms}ms, {chunks} SSE events)", {}
+            ok = resp.status == 200 and chunks > 0
+            ct_note = "" if is_sse_ctype else f", non-SSE Content-Type: {ctype or '(missing)'}"
+            return ok, f"HTTP {resp.status} ({ms}ms, {chunks} SSE events{ct_note})", dict(resp.headers.items())
     except urllib.error.HTTPError as e:
         resp_headers = dict(e.headers.items()) if e.headers else {}
         rl = extract_rate_limit_info(resp_headers) if e.code == 429 else ""
@@ -136,19 +214,19 @@ def probe_stream(url: str, headers: dict, payload: dict, timeout: int = 20):
         return False, type(e).__name__, {}
 
 
-def list_models(base_url: str, headers: dict, timeout: int):
+def list_models(base_url: str, headers: dict, timeout: int, api_key: str):
     url = base_url + "/models"
     code, ms, raw, resp_headers = http_json(url, headers, None, timeout=timeout)
     if code != 200:
         rl = extract_rate_limit_info(resp_headers) if code == 429 else ""
-        msg = " ".join(raw.split())[:180] + (f" [{rl}]" if rl else "")
+        msg = scrub_key(" ".join(raw.split())[:180], api_key) + (f" [{rl}]" if rl else "")
         return code, ms, [], msg
     try:
         obj = json.loads(raw)
         ids = [str(m.get("id") or "") for m in (obj.get("data") or []) if isinstance(m, dict) and m.get("id")]
         return code, ms, ids, ""
     except Exception as e:
-        return code, ms, [], f"JSON parse error: {e}"
+        return code, ms, [], scrub_key(f"JSON parse error: {e}", api_key)
 
 
 def main():
@@ -166,6 +244,7 @@ def main():
     parser.add_argument("--check-vision", action="store_true", help="Check multimodal image acceptance (1x1 PNG)")
     parser.add_argument("--user-agent", default="", help="Optional custom HTTP User-Agent (defaults to standard SDK UA to avoid WAF 403)")
     parser.add_argument("--timeout", type=int, default=20, help="Per-request timeout in seconds (default: 20)")
+    parser.add_argument("--strict", action="store_true", help="Exit with code 2 if any probed model fails")
     args = parser.parse_args()
 
     api_key = ""
@@ -175,10 +254,11 @@ def main():
         print("[warn] --api-key may be recorded in shell history; prefer API_KEY env var or --api-key-stdin.", file=sys.stderr)
         api_key = args.api_key.strip()
     else:
-        api_key = (os.environ.get("API_KEY") or "").strip()
+        fallback_env = "ANTHROPIC_API_KEY" if args.protocol == "anthropic" else "OPENAI_API_KEY"
+        api_key = (os.environ.get("API_KEY") or os.environ.get(fallback_env) or "").strip()
 
     if not api_key:
-        print("[error] Missing API key. Set API_KEY env var, use --api-key-stdin, or pass --api-key.", file=sys.stderr)
+        print("[error] Missing API key. Set API_KEY (or OPENAI_API_KEY/ANTHROPIC_API_KEY), use --api-key-stdin, or pass --api-key.", file=sys.stderr)
         sys.exit(1)
 
     base_url, url_warnings = normalize_base_url(args.base_url)
@@ -209,7 +289,7 @@ def main():
         chat_url = base_url + "/chat/completions"
 
     # 1. Discover /models
-    m_code, m_ms, m_ids, m_err = list_models(base_url, headers, args.timeout)
+    m_code, m_ms, m_ids, m_err = list_models(base_url, headers, args.timeout, api_key)
     if m_code == 200:
         shown = m_ids[: args.list_limit]
         extra = f" (+{len(m_ids) - len(shown)} more)" if len(m_ids) > len(shown) else ""
@@ -221,12 +301,22 @@ def main():
     print()
 
     models_to_test = [m.strip() for m in args.models.split(",") if m.strip()]
+    if m_code in (401, 429):
+        label = "authentication failure (HTTP 401)" if m_code == 401 else "rate limit (HTTP 429)"
+        print(f"Stopped early after `GET /models` returned {label}.")
+        sys.exit(2)
+
     if not models_to_test:
+        if m_code != 200:
+            sys.exit(2)
         return
 
     print("## 2. Per-Model Capability Matrix")
     print("| Model | Basic | Latency | Returned Model | Stream | Tools | Thinking | Vision | Notes |")
     print("| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |")
+
+    passed_models = 0
+    failed_models = 0
 
     for model in models_to_test:
         token_key = "max_tokens"
@@ -237,9 +327,8 @@ def main():
         }
 
         code, ms, raw, resp_headers = http_json(chat_url, headers, base_payload, timeout=args.timeout)
-        note = ""
+        notes = []
 
-        # OpenAI reasoning models (o1/o3/o4-mini/gpt-5) often reject `max_tokens` with HTTP 400 and require `max_completion_tokens`.
         if args.protocol == "openai" and code == 400 and "max_completion_tokens" in raw:
             token_key = "max_completion_tokens"
             base_payload = {
@@ -249,23 +338,27 @@ def main():
             }
             code, ms, raw, resp_headers = http_json(chat_url, headers, base_payload, timeout=args.timeout)
             if code == 200:
-                note = "uses max_completion_tokens"
+                notes.append("uses max_completion_tokens")
 
         returned_model = "-"
         if code == 200:
             basic = "PASS"
+            passed_models += 1
             try:
                 j = json.loads(raw)
                 returned_model = str(j.get("model") or "-")
             except Exception:
-                note = "non-JSON 200"
+                notes.append("non-JSON 200")
         else:
             basic = f"FAIL ({code})"
-            note = " ".join(raw.split())[:80]
+            failed_models += 1
+            err_snip = short_error_snippet(raw, api_key, 80)
+            if err_snip:
+                notes.append(err_snip)
             if code == 429:
                 rl = extract_rate_limit_info(resp_headers)
                 if rl:
-                    note = f"{note}; {rl}" if note else rl
+                    notes.append(rl)
 
         stream_res = "-"
         tools_res = "-"
@@ -277,6 +370,8 @@ def main():
             if args.check_stream:
                 ok, info, _ = probe_stream(chat_url, headers, base_payload, timeout=args.timeout)
                 stream_res = "PASS" if ok else f"FAIL ({sanitize_md_cell(info)})"
+                if ok and "non-SSE" in info:
+                    notes.append("stream lacked text/event-stream")
                 if "HTTP 429" in info:
                     hit_rate_limit = True
 
@@ -300,9 +395,12 @@ def main():
                     }
                     tc, _, traw, _ = http_json(chat_url, headers, tp, timeout=args.timeout)
                     if tc == 200:
-                        tools_res = "PASS (called)" if '"tool_use"' in traw else "ACCEPTED"
+                        tools_res = "PASS (called)" if has_anthropic_block(traw, ("tool_use",)) else "ACCEPTED"
                     else:
                         tools_res = f"FAIL ({tc})"
+                        snip = short_error_snippet(traw, api_key, 60)
+                        if snip:
+                            notes.append(f"tools: {snip}")
                         hit_rate_limit = tc == 429
                 else:
                     tp = {
@@ -327,9 +425,12 @@ def main():
                     }
                     tc, _, traw, _ = http_json(chat_url, headers, tp, timeout=args.timeout)
                     if tc == 200:
-                        tools_res = "PASS (called)" if "tool_calls" in traw else "ACCEPTED"
+                        tools_res = "PASS (called)" if has_openai_tool_call(traw) else "ACCEPTED"
                     else:
                         tools_res = f"FAIL ({tc})"
+                        snip = short_error_snippet(traw, api_key, 60)
+                        if snip:
+                            notes.append(f"tools: {snip}")
                         hit_rate_limit = tc == 429
 
             if args.check_thinking and not hit_rate_limit:
@@ -342,9 +443,12 @@ def main():
                     }
                     hc, _, hraw, _ = http_json(chat_url, headers, thp, timeout=args.timeout)
                     if hc == 200:
-                        think_res = "PASS (thinking)" if '"thinking"' in hraw else "ACCEPTED"
+                        think_res = "PASS (thinking)" if has_anthropic_block(hraw, ("thinking", "redacted_thinking")) else "ACCEPTED"
                     else:
                         think_res = f"REJECT ({hc})"
+                        snip = short_error_snippet(hraw, api_key, 60)
+                        if snip:
+                            notes.append(f"thinking: {snip}")
                         hit_rate_limit = hc == 429
                 else:
                     thp = {
@@ -355,10 +459,12 @@ def main():
                     }
                     hc, _, hraw, _ = http_json(chat_url, headers, thp, timeout=args.timeout)
                     if hc == 200:
-                        has_r = ("reasoning_content" in hraw) or ('"reasoning"' in hraw)
-                        think_res = "PASS (reasoning)" if has_r else "ACCEPTED"
+                        think_res = "PASS (reasoning)" if has_openai_reasoning(hraw) else "ACCEPTED"
                     else:
                         think_res = f"REJECT ({hc})"
+                        snip = short_error_snippet(hraw, api_key, 60)
+                        if snip:
+                            notes.append(f"thinking: {snip}")
                         hit_rate_limit = hc == 429
 
             if args.check_vision and not hit_rate_limit:
@@ -397,13 +503,19 @@ def main():
                             }
                         ],
                     }
-                vc, _, _, _ = http_json(chat_url, headers, vp, timeout=args.timeout)
-                vision_res = "PASS" if vc == 200 else f"FAIL ({vc})"
+                vc, _, vraw, _ = http_json(chat_url, headers, vp, timeout=args.timeout)
+                if vc == 200:
+                    vision_res = "PASS"
+                else:
+                    vision_res = f"FAIL ({vc})"
+                    snip = short_error_snippet(vraw, api_key, 60)
+                    if snip:
+                        notes.append(f"vision: {snip}")
                 hit_rate_limit = vc == 429
 
         print(
             f"| `{sanitize_md_cell(model)}` | {basic} | {ms}ms | `{sanitize_md_cell(returned_model)}` | "
-            f"{stream_res} | {tools_res} | {think_res} | {vision_res} | {sanitize_md_cell(note)} |"
+            f"{stream_res} | {tools_res} | {think_res} | {vision_res} | {sanitize_md_cell('; '.join(notes))} |"
         )
         if code in (401, 403):
             print("\nStopped early due to authentication/authorization failure (HTTP 401/403).")
@@ -411,6 +523,9 @@ def main():
         if hit_rate_limit:
             print("\nStopped early due to rate limit (HTTP 429). Wait before retrying.")
             break
+
+    if passed_models == 0 or (args.strict and failed_models > 0):
+        sys.exit(2)
 
 
 if __name__ == "__main__":

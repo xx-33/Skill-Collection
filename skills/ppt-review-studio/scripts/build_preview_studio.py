@@ -67,7 +67,14 @@ def validate_hex_color(value: str, default: str = "#2563EB") -> str:
 
 def encode_image_data_uri(img_path: Path, max_width: int, quality: int) -> str:
     try:
-        from PIL import Image  # type: ignore
+        try:
+            from PIL import Image  # type: ignore
+        except ImportError:
+            print(
+                "[warn] Pillow not installed; embedding raw images without resizing/WebP compression (HTML may be large).",
+                file=sys.stderr,
+            )
+            raise
 
         with Image.open(img_path) as im:
             if im.mode not in ("RGB", "RGBA"):
@@ -82,28 +89,39 @@ def encode_image_data_uri(img_path: Path, max_width: int, quality: int) -> str:
             except Exception:
                 buf = io.BytesIO()
                 if im.mode == "RGBA":
-                    im = im.convert("RGB")
+                    bg = Image.new("RGB", im.size, (255, 255, 255))
+                    bg.paste(im, mask=im.split()[3])
+                    im = bg
                 im.save(buf, format="JPEG", quality=quality, optimize=True)
                 mime = "image/jpeg"
             b64 = base64.b64encode(buf.getvalue()).decode("ascii")
             return f"data:{mime};base64,{b64}"
-    except Exception:
-        raw = img_path.read_bytes()
-        ext = img_path.suffix.lower()
-        mime = {
-            ".png": "image/png",
-            ".jpg": "image/jpeg",
-            ".jpeg": "image/jpeg",
-            ".webp": "image/webp",
-        }.get(ext, "image/png")
-        b64 = base64.b64encode(raw).decode("ascii")
-        return f"data:{mime};base64,{b64}"
+    except ImportError:
+        pass
+    except Exception as exc:
+        print(f"[warn] Pillow failed on '{img_path.name}' ({exc}); embedding original file.", file=sys.stderr)
+    raw = img_path.read_bytes()
+    ext = img_path.suffix.lower()
+    mime = {
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".webp": "image/webp",
+    }.get(ext, "image/png")
+    b64 = base64.b64encode(raw).decode("ascii")
+    return f"data:{mime};base64,{b64}"
 
 
 def extract_pptx_metadata(pptx_path: Path):
     """Return list of dicts: [{'title': str, 'notes': [str, ...]}, ...] per slide."""
     meta = []
-    if not pptx_path or not pptx_path.exists():
+    if not pptx_path:
+        return meta
+    if not pptx_path.exists():
+        print(
+            f"[warn] --pptx file not found: '{pptx_path}'; skipping automatic title/notes extraction.",
+            file=sys.stderr,
+        )
         return meta
     try:
         from pptx import Presentation  # type: ignore
@@ -297,7 +315,6 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     }
     .stage-col, .side-col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
     .stage-frame {
-      aspect-ratio: 16 / 9;
       background: #ffffff;
       border-radius: 14px;
       border: 1px solid var(--border);
@@ -305,10 +322,13 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       display: flex;
       align-items: center;
       justify-content: center;
+      min-height: 240px;
+      max-height: 70vh;
     }
     .stage-frame img {
       width: 100%;
-      height: 100%;
+      height: auto;
+      max-height: 70vh;
       object-fit: contain;
       user-select: none;
     }
@@ -488,7 +508,9 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       return String(str || '')
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;');
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
     }
 
     function saveNotesMap() {
@@ -598,6 +620,10 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     }
 
     function clearAllNotes() {
+      const hasAny = SLIDES.some(s => (notesMap[s.num] || '').trim());
+      if (hasAny && !window.confirm('确定清空全部页面的修改批注吗？清空后无法撤销。')) {
+        return;
+      }
       notesMap = {};
       saveNotesMap();
       document.getElementById('copyFeedbackBox').classList.remove('open');
@@ -643,7 +669,9 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     }
 
     window.addEventListener('keydown', (e) => {
-      if (document.activeElement && document.activeElement.tagName === 'TEXTAREA') return;
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      const ae = document.activeElement;
+      if (ae && (ae.tagName === 'TEXTAREA' || ae.tagName === 'INPUT' || ae.tagName === 'SELECT' || ae.isContentEditable)) return;
       if (e.key === 'ArrowLeft') prevSlide();
       if (e.key === 'ArrowRight') nextSlide();
     });
@@ -663,6 +691,7 @@ def html_escape(text: str) -> str:
         .replace("<", "&lt;")
         .replace(">", "&gt;")
         .replace('"', "&quot;")
+        .replace("'", "&#39;")
     )
 
 
@@ -727,14 +756,18 @@ def main():
             }
         )
 
-    html = HTML_TEMPLATE
-    html = html.replace("__TITLE_ESC__", html_escape(title))
-    html = html.replace("__SUBTITLE_ESC__", html_escape(subtitle))
-    html = html.replace("__SLIDE_COUNT__", str(len(slides_payload)))
-    html = html.replace("__ACCENT__", accent)
-    html = html.replace("__DECK_TITLE_JSON__", safe_json_for_script(title))
-    html = html.replace("__STORAGE_KEY_JSON__", safe_json_for_script(storage_key))
-    html = html.replace("__SLIDES_JSON__", safe_json_for_script(slides_payload))
+    # Single-pass replacement prevents placeholder tokens inside --title/--subtitle from colliding.
+    replacements = {
+        "__TITLE_ESC__": html_escape(title),
+        "__SUBTITLE_ESC__": html_escape(subtitle),
+        "__SLIDE_COUNT__": str(len(slides_payload)),
+        "__ACCENT__": accent,
+        "__DECK_TITLE_JSON__": safe_json_for_script(title),
+        "__STORAGE_KEY_JSON__": safe_json_for_script(storage_key),
+        "__SLIDES_JSON__": safe_json_for_script(slides_payload),
+    }
+    pattern = re.compile("|".join(re.escape(k) for k in replacements))
+    html = pattern.sub(lambda m: replacements[m.group(0)], HTML_TEMPLATE)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(html, encoding="utf-8")

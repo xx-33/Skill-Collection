@@ -3,18 +3,17 @@
 """
 Read-only cross-agent session discovery and redacted transcript extractor.
 
-Supports standard JSONL session formats from Codex, Claude Code, Antigravity,
-CodeBuddy (CLI & IDE), WorkBuddy, DeepSeek Harness (dsh), and Gemini CLI, plus
-read-only inspection of Codex SQLite thread indexes (following symlinks/junctions
-automatically) without dumping giant tool outputs or secrets into context.
+Supports standard JSONL session formats from Codex, Claude Code, Antigravity
+(`USER_INPUT` / `PLANNER_RESPONSE` + `tool_calls`), Gemini CLI, CodeBuddy CLI,
+and WorkBuddy, plus read-only inspection of Codex SQLite thread indexes
+(following symlinks/junctions automatically). Also reports non-JSONL stores
+such as CodeBuddy IDE `history/*.json` and DeepSeek Harness `sessions/*.zstd`
+honestly without crashing or guessing.
 
 Usage:
-  # List recent sessions across detected tools
-  python extract_recent_sessions.py --list --limit 10
-  python extract_recent_sessions.py --list --tool codex --limit 10
-
-  # Extract a compact, redacted turn digest from one JSONL session
-  python extract_recent_sessions.py --file /path/to/session.jsonl --max-turns 20
+  py extract_recent_sessions.py --list --limit 10
+  py extract_recent_sessions.py --list --tool antigravity --limit 10
+  py extract_recent_sessions.py --file /path/to/session.jsonl --max-turns 20
 """
 
 import argparse
@@ -27,6 +26,9 @@ import sys
 from pathlib import Path
 
 
+VALID_TOOLS = ("codex", "claude", "antigravity", "gemini-cli", "codebuddy", "workbuddy", "dsh", "custom")
+
+
 def configure_stdio():
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -37,17 +39,23 @@ def configure_stdio():
 
 
 SECRET_RE = re.compile(
-    r"(?i)(?:\b(?:sk-[a-zA-Z0-9_-]{12,}|ak-[a-zA-Z0-9_-]{12,}|"
+    r"(?is)(?:"
+    r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY(?: BLOCK)?-----.*?-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY(?: BLOCK)?-----|"
+    r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY(?: BLOCK)?-----|"
+    r"\b(?:sk-[a-zA-Z0-9_-]{12,}|ak-[a-zA-Z0-9_-]{12,}|(?:sk|rk)_live_[a-zA-Z0-9]{16,}|"
     r"(?:ghp|gho|ghu|ghs|ghr)_[a-zA-Z0-9]{20,}|github_pat_[a-zA-Z0-9_]{20,}|"
-    r"hf_[a-zA-Z0-9]{20,}|"
+    r"glpat-[a-zA-Z0-9_-]{16,}|hf_[a-zA-Z0-9]{20,}|"
     r"xox[bpars]-[a-zA-Z0-9-]{10,}|npm_[a-zA-Z0-9]{20,}|pypi-[a-zA-Z0-9_-]{20,}|"
     r"AKIA[0-9A-Z]{16}|AKID[0-9A-Za-z]{16,}|LTAI[0-9A-Za-z]{12,}|"
     r"eyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}|"
     r"AIza[0-9A-Za-z_-]{25,})\b|"
     r"https://(?:open\.feishu\.cn/open-apis/bot/v2/hook/|oapi\.dingtalk\.com/robot/send\?access_token=|"
     r"qyapi\.weixin\.qq\.com/cgi-bin/webhook/send\?key=|hooks\.slack\.com/services/)[A-Za-z0-9/_-]+|"
-    r"\bBearer\s+[A-Za-z0-9._-]{16,}|"
-    r"""(?:\b(?:password|passwd|api_key|api_secret|client_secret|access_token)\s*[:=]\s*['"]?[^\s'"&]{6,}['"]?))"""
+    r"\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|amqp)://[^/\s:@'\"`]+:[^/\s@'\"`]+@|"
+    r"\bBearer\s+[A-Za-z0-9._+/=-]{16,}|"
+    r"""\b(?:x-api-key|cookie)\s*[:=]\s*['"]?[^\r\n'"}{&;]{6,}['"]?|"""
+    r"""\b(?:password|passwd|api[_-]?key|api[_-]?secret|client[_-]?secret|access[_-]?token|auth[_-]?token)['"]?\s*[:=]\s*['"]?[^\s'"&,;}{]{6,}['"]?"""
+    r")"
 )
 
 NOISE_BLOCKS = [
@@ -108,10 +116,8 @@ def extract_content_and_tools(content):
             elif isinstance(item, dict):
                 itype = str(item.get("type") or "")
                 if itype in ("tool_use", "function_call"):
-                    ts = format_tool_call(
-                        str(item.get("name") or ""),
-                        item.get("input") if "input" in item else item.get("arguments"),
-                    )
+                    raw_a = item.get("input") if "input" in item else (item.get("arguments") if "arguments" in item else item.get("args"))
+                    ts = format_tool_call(str(item.get("name") or ""), raw_a)
                     if ts:
                         tools.append(ts)
                 else:
@@ -169,7 +175,8 @@ def list_codex_sqlite_threads(limit: int = 5):
     rows = []
     for db in sorted(codex_dir.glob("state_*.sqlite"), reverse=True):
         try:
-            uri = f"file:{db.as_posix()}?mode=ro"
+            # Use Path.as_uri() so Windows paths containing '#', '?', '%', or spaces work reliably.
+            uri = db.resolve().as_uri() + "?mode=ro"
             conn = sqlite3.connect(uri, uri=True, timeout=1.0)
             try:
                 cur = conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='threads'")
@@ -192,24 +199,50 @@ def list_codex_sqlite_threads(limit: int = 5):
     return rows
 
 
+def extract_tail_title(path: Path, tail_bytes: int = 65_536) -> str:
+    """Scan the end of large JSONL files for Claude Code `ai-title` entries."""
+    try:
+        sz = path.stat().st_size
+        with path.open("rb") as fh:
+            if sz > tail_bytes:
+                fh.seek(sz - tail_bytes)
+                fh.readline()  # discard partial first line
+            chunk = fh.read().decode("utf-8", errors="replace")
+        for line in reversed(chunk.splitlines()):
+            if '"ai-title"' not in line:
+                continue
+            try:
+                obj = json.loads(line.lstrip("\ufeff"))
+            except Exception:
+                continue
+            if obj.get("type") == "ai-title" and obj.get("aiTitle"):
+                return redact_and_clean(str(obj.get("aiTitle")), 100)
+    except Exception:
+        pass
+    return ""
+
+
 def parse_jsonl_turns(path: Path, max_line_bytes: int = 300_000, max_read_bytes: int = 0):
     title = ""
     turns = []
     read_bytes = 0
-    with path.open("r", encoding="utf-8", errors="replace") as fh:
+    with path.open("r", encoding="utf-8-sig", errors="replace") as fh:
         for line in fh:
-            read_bytes += len(line)
+            read_bytes += len(line.encode("utf-8", errors="replace"))
             if max_read_bytes > 0 and read_bytes > max_read_bytes and turns:
                 break
+            line = line.lstrip("\ufeff")
             if not line or line[0] != "{":
                 continue
             if len(line) > max_line_bytes:
                 head = line[:400]
-                if '"user"' not in head and '"assistant"' not in head and '"user_message"' not in head:
+                if not any(tok in head for tok in ('"user"', '"assistant"', '"user_message"', '"USER_INPUT"', '"PLANNER_RESPONSE"')):
                     continue
             try:
                 obj = json.loads(line)
             except Exception:
+                continue
+            if not isinstance(obj, dict):
                 continue
 
             otype = str(obj.get("type") or "")
@@ -230,7 +263,7 @@ def parse_jsonl_turns(path: Path, max_line_bytes: int = 300_000, max_read_bytes:
                 ptype = str(pl.get("type") or "")
                 if ptype in ("function_call", "custom_tool_call"):
                     role = "assistant"
-                    ts = format_tool_call(str(pl.get("name") or ""), pl.get("arguments") or pl.get("input"))
+                    ts = format_tool_call(str(pl.get("name") or ""), pl.get("arguments") or pl.get("input") or pl.get("args"))
                     if ts:
                         tool_tags.append(ts)
                 else:
@@ -238,6 +271,24 @@ def parse_jsonl_turns(path: Path, max_line_bytes: int = 300_000, max_read_bytes:
                     if r in ("user", "assistant"):
                         role = r
                         raw_text, tool_tags = extract_content_and_tools(pl.get("content"))
+            elif otype == "USER_INPUT":
+                # Antigravity transcript.jsonl format
+                role = "user"
+                raw_text, tool_tags = extract_content_and_tools(obj.get("content") or "")
+                m = re.search(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", raw_text, flags=re.S)
+                if m:
+                    raw_text = m.group(1)
+            elif otype == "PLANNER_RESPONSE":
+                # Antigravity transcript.jsonl format
+                role = "assistant"
+                raw_text, tool_tags = extract_content_and_tools(obj.get("content") or "")
+                for tc in (obj.get("tool_calls") or []):
+                    if isinstance(tc, dict):
+                        fn = tc.get("function") if isinstance(tc.get("function"), dict) else tc
+                        raw_a = fn.get("args") if "args" in fn else (fn.get("arguments") if "arguments" in fn else fn.get("input"))
+                        ts = format_tool_call(str(fn.get("name") or ""), raw_a)
+                        if ts:
+                            tool_tags.append(ts)
             else:
                 msg = obj.get("message") if isinstance(obj.get("message"), dict) else {}
                 r = str(obj.get("role") or msg.get("role") or otype).lower()
@@ -252,7 +303,8 @@ def parse_jsonl_turns(path: Path, max_line_bytes: int = 300_000, max_read_bytes:
                     for tc in (obj.get("tool_calls") or msg.get("tool_calls") or []):
                         if isinstance(tc, dict):
                             fn = tc.get("function") if isinstance(tc.get("function"), dict) else tc
-                            ts = format_tool_call(str(fn.get("name") or ""), fn.get("arguments") or fn.get("input"))
+                            raw_a = fn.get("arguments") if "arguments" in fn else (fn.get("args") if "args" in fn else fn.get("input"))
+                            ts = format_tool_call(str(fn.get("name") or ""), raw_a)
                             if ts:
                                 tool_tags.append(ts)
                     m = re.search(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", raw_text, flags=re.S)
@@ -279,32 +331,58 @@ def parse_jsonl_turns(path: Path, max_line_bytes: int = 300_000, max_read_bytes:
                         turns[-1] = ("assistant", f"{turns[-1][1]} {cleaned}")
                     else:
                         turns.append((role, cleaned))
+    if max_read_bytes > 0 and not title:
+        title = extract_tail_title(path)
     return title, turns
 
 
 def cmd_list(tool_filter: str, limit: int, extra_dirs):
+    if tool_filter and tool_filter.lower() not in VALID_TOOLS:
+        print(f"[error] Unknown --tool '{tool_filter}'. Valid: {', '.join(VALID_TOOLS)}", file=sys.stderr)
+        sys.exit(2)
+
     roots = discover_roots(extra_dirs)
     entries = []
+    unparsed_notes = []
+
     for tool, paths in roots.items():
         if tool_filter and tool_filter.lower() != tool:
             continue
         for root in paths:
             pattern = "transcript.jsonl" if tool == "antigravity" else "*.jsonl"
-            for jf in root.rglob(pattern):
-                if not jf.is_file():
-                    continue
-                try:
-                    st = jf.stat()
-                except OSError:
-                    continue
-                if st.st_size < 200:
-                    continue
-                entries.append((st.st_mtime, st.st_size, tool, jf))
+            matched = 0
+            try:
+                for jf in root.rglob(pattern):
+                    try:
+                        if not jf.is_file():
+                            continue
+                        st = jf.stat()
+                    except OSError:
+                        continue
+                    if st.st_size < 200:
+                        continue
+                    matched += 1
+                    entries.append((st.st_mtime, st.st_size, tool, jf))
+            except OSError:
+                continue
+
+            if matched == 0:
+                if tool == "dsh":
+                    zcnt = sum(1 for f in root.rglob("*.zstd") if f.is_file())
+                    if zcnt:
+                        unparsed_notes.append(
+                            f"- `dsh`: detected {zcnt} compressed `.zstd` session file(s) in `{root}` (not parsed directly by stdlib)."
+                        )
+                elif tool == "codebuddy" and root.name.lower() == "history":
+                    jcnt = sum(1 for f in root.rglob("*.json") if f.is_file())
+                    if jcnt:
+                        unparsed_notes.append(
+                            f"- `codebuddy` IDE: detected {jcnt} `.json` history file(s) in `{root}` (proprietary IDE JSON, not JSONL)."
+                        )
 
     entries.sort(key=lambda x: x[0], reverse=True)
     for mtime, sz, tool, jf in entries[:limit]:
         ts = dt.datetime.fromtimestamp(mtime).strftime("%Y-%m-%d %H:%M")
-        # For large files (> 2 MB), read only the leading ~256 KB to keep listing fast.
         fast_cap = 256_000 if sz > 2 * 1024 * 1024 else 0
         title, turns = parse_jsonl_turns(jf, max_read_bytes=fast_cap)
         turn_label = f"{len(turns):3d}+" if fast_cap else f"{len(turns):3d} "
@@ -319,6 +397,11 @@ def cmd_list(tool_filter: str, limit: int, extra_dirs):
             print("\n# Codex SQLite Thread Index (read-only)")
             for db_path, tid, title, ts in sq_rows:
                 print(f"- `{tid}` | {ts} | {title or '(untitled)'} ({Path(db_path).name})")
+
+    if unparsed_notes:
+        print("\n# Non-JSONL Session Stores Detected (not auto-parsed)")
+        for note in unparsed_notes:
+            print(note)
 
 
 def cmd_extract(file_path: Path, max_turns: int):
@@ -348,7 +431,7 @@ def main():
     parser.add_argument(
         "--tool",
         default="",
-        help="Filter by tool name (codex, claude, antigravity, gemini-cli, codebuddy, workbuddy, dsh, custom)",
+        help=f"Filter by tool name ({', '.join(VALID_TOOLS)})",
     )
     parser.add_argument("--extra-dir", action="append", default=[], help="Additional session root directory to scan")
     parser.add_argument("--limit", type=int, default=10, help="Max sessions to list (default: 10)")

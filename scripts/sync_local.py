@@ -14,12 +14,19 @@ Safety guarantees:
     timestamped backup directory first).
   - Tool-specific skills (`dsh-session-bulk-delete`) are excluded by default
     unless `--include-all` or `--only` is specified.
-  - Supports `--dry-run` / `--status` for 100% read-only inspection.
+  - When `--sync-work-style-rule` is enabled, `work-style-task-execution` is
+    synced into global always-on rule files and skipped from `skills/` mounting
+    to avoid loading the same content twice (override with `--include-work-style-skill`).
+  - `--prune` removes ONLY dangling links/junctions inside target `skills/` whose
+    target lies under this repo's `skills/` directory.
+  - Supports `--dry-run` for 100% read-only inspection.
+
+Note: NTFS junctions store absolute paths; if you move this repository, re-run
+this script (with `--prune` if needed) to refresh all mounts.
 
 Usage:
   py scripts/sync_local.py --dry-run
-  py scripts/sync_local.py --replace-copies
-  py scripts/sync_local.py --replace-copies --sync-work-style-rule
+  py scripts/sync_local.py --replace-copies --sync-work-style-rule --prune
   py scripts/sync_local.py --tools antigravity,codex --only safe-git-sync,interactive-ui-preview
 """
 
@@ -34,6 +41,7 @@ from pathlib import Path
 
 
 DEFAULT_EXCLUDES = {"dsh-session-bulk-delete"}
+WORK_STYLE_SKILL = "work-style-task-execution"
 
 RULE_BEGIN = "<!-- BEGIN: Skill-Collection/work-style-task-execution -->"
 RULE_END = "<!-- END: Skill-Collection/work-style-task-execution -->"
@@ -141,6 +149,19 @@ def sync_rule_file(rule_file: Path, rule_body: str, dry_run: bool) -> str:
     return f"APPENDED `{rule_file}`"
 
 
+def points_into_repo_skills(link_path: Path, skills_root: Path) -> bool:
+    """Return True if link_path resolves under skills_root (works for dangling links too)."""
+    try:
+        raw_target = os.path.realpath(str(link_path))
+        root_real = os.path.realpath(str(skills_root))
+        if os.name == "nt":
+            raw_target = raw_target.lower()
+            root_real = root_real.lower()
+        return os.path.commonpath([raw_target, root_real]) == root_real and raw_target != root_real
+    except (OSError, ValueError):
+        return False
+
+
 def main():
     configure_stdio()
     repo_root = Path(__file__).resolve().parent.parent
@@ -165,7 +186,17 @@ def main():
     parser.add_argument(
         "--sync-work-style-rule",
         action="store_true",
-        help="Also sync work-style-task-execution into global always-on GEMINI.md / CLAUDE.md / AGENTS.md",
+        help="Sync work-style-task-execution into global always-on GEMINI.md / CLAUDE.md / AGENTS.md (skips double-mounting it in skills/ for those tools)",
+    )
+    parser.add_argument(
+        "--include-work-style-skill",
+        action="store_true",
+        help="Keep work-style-task-execution mounted in skills/ even when --sync-work-style-rule is set",
+    )
+    parser.add_argument(
+        "--prune",
+        action="store_true",
+        help="Remove dangling links/junctions inside target skills/ dirs that point into this repo's skills/",
     )
     parser.add_argument("--dry-run", action="store_true", help="Preview actions without modifying any files")
     args = parser.parse_args()
@@ -189,8 +220,17 @@ def main():
 
     all_skills = sorted([d.name for d in skills_root.iterdir() if d.is_dir() and (d / "SKILL.md").is_file()])
     if args.only.strip():
-        wanted = {s.strip() for s in args.only.split(",") if s.strip()}
-        selected_skills = [s for s in all_skills if s in wanted]
+        wanted = [s.strip() for s in args.only.split(",") if s.strip()]
+        missing = [s for s in wanted if s not in all_skills]
+        if missing:
+            print(
+                f"[warn] Unknown skill(s) in --only: {', '.join(missing)}. Available: {', '.join(all_skills)}",
+                file=sys.stderr,
+            )
+        selected_skills = [s for s in all_skills if s in set(wanted)]
+        if not selected_skills:
+            print("[error] No valid skills matched --only.", file=sys.stderr)
+            sys.exit(1)
     else:
         excludes = set() if args.include_all else set(DEFAULT_EXCLUDES)
         if args.exclude.strip():
@@ -212,9 +252,26 @@ def main():
         cfg = targets[tool]
         sdir: Path = cfg["skills_dir"]
         backup_root = cfg["detect"] / f".skills-backup-{stamp}"
+        skip_ws_for_tool = (
+            args.sync_work_style_rule
+            and not args.include_work_style_skill
+            and cfg["rule_file"] is not None
+        )
         print(f"## {tool} (`{sdir}`)")
 
         for sname in selected_skills:
+            if sname == WORK_STYLE_SKILL and skip_ws_for_tool:
+                dst_ws = sdir / sname
+                if is_reparse_or_link(dst_ws) and points_into_repo_skills(dst_ws, skills_root):
+                    if args.dry_run:
+                        print(f"- `{sname}`: WOULD UNLINK (synced via global rule `{cfg['rule_file'].name}`)")
+                    else:
+                        remove_link_only(dst_ws)
+                        print(f"- `{sname}`: UNLINKED (synced via global rule `{cfg['rule_file'].name}`)")
+                else:
+                    print(f"- `{sname}`: SKIP (synced via global rule `{cfg['rule_file'].name}`; avoids double-loading)")
+                continue
+
             src = skills_root / sname
             dst = sdir / sname
             src_real = os.path.realpath(str(src)).lower()
@@ -252,8 +309,22 @@ def main():
                 shutil.copytree(str(src), str(dst))
                 print(f"- `{sname}`: COPIED -> `{dst}`")
 
+        if args.prune and sdir.is_dir():
+            for child in sorted(sdir.iterdir()):
+                if not is_reparse_or_link(child):
+                    continue
+                if child.exists():
+                    continue
+                if not points_into_repo_skills(child, skills_root):
+                    continue
+                if args.dry_run:
+                    print(f"- `{child.name}`: WOULD PRUNE (dangling link into repo)")
+                else:
+                    remove_link_only(child)
+                    print(f"- `{child.name}`: PRUNED (dangling link into repo)")
+
         if args.sync_work_style_rule and cfg["rule_file"] is not None:
-            ws_md = (skills_root / "work-style-task-execution" / "SKILL.md").read_text(encoding="utf-8")
+            ws_md = (skills_root / WORK_STYLE_SKILL / "SKILL.md").read_text(encoding="utf-8")
             status = sync_rule_file(cfg["rule_file"], strip_frontmatter(ws_md), args.dry_run)
             print(f"- Global rule: {status}")
         print()

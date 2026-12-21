@@ -1,6 +1,6 @@
 ---
 name: repo-onboarding-guide
-version: 1.1.0
+version: 1.2.0
 description: >-
   面向陌生 GitHub 仓库、压缩包（.zip/.tar.gz）或交接代码库的零侵入侦察与通俗上手指南。
   适用于用户丢来一个不熟悉的仓库或压缩包，询问它是做什么的、本机能不能跑、怎么最快跑起来，
@@ -21,7 +21,7 @@ description: >-
 ## 侦察流程
 
 ### 第 1 步：安全解包与有界目录扫描
-- 若收到压缩包（`.zip`、`.tar.gz`），先检查顶层结构（防止炸开铺满当前目录；若无单一根目录，先解压到独立的同级子目录）。
+- 若收到压缩包（`.zip`、`.tar.gz`），**解压前先只读检查**内部文件清单、解压后总体积与路径（防 zip bomb、防 `..` 或绝对路径穿越，以及防炸开铺满当前目录）；确认安全后再解压到独立的同级子目录。
 - 仅列出顶层 2–3 级目录及关键清单文件（`README*`、`package.json`、`pyproject.toml`、`requirements.txt`、`Cargo.toml`、`go.mod`、`Dockerfile`、`docker-compose*.yml`、`.env.example`、`Makefile`）。
 
 ### 第 2 步：阅读架构与核心入口

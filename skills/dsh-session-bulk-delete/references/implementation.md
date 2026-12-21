@@ -12,10 +12,12 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
 export const name = "dsh-session-manager";
-export const inject = []; // webServer 在 apply 内局部注入
+export const inject = ["sessions", "workspaceRegistry"]; // 若目标版本服务名不同，请改用 ctx.inject 可选注入
 
 const SESSION_ID_PATTERN = /^session-[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
 const MAX_BODY_BYTES = 16 * 1024;
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+const CSRF_HEADER = "x-dsh-session-manager";
 
 function resolveDshHome() {
   const configured = typeof process.env.DSH_HOME === "string" ? process.env.DSH_HOME.trim() : "";
@@ -37,15 +39,32 @@ function sendJson(response, status, payload) {
 }
 
 function sameOrigin(request) {
-  const host = String(request.headers.host ?? "").trim().toLowerCase();
-  if (host === "") return false;
-  const origin = String(request.headers.origin ?? "").trim();
-  if (origin === "") return true;
+  const hostHeader = String(request.headers.host ?? "").trim().toLowerCase();
+  if (hostHeader === "") return false;
+  let hostname = "";
   try {
-    return new URL(origin).host.toLowerCase() === host;
+    hostname = new URL(`http://${hostHeader}`).hostname.toLowerCase();
   } catch {
     return false;
   }
+  if (!LOOPBACK_HOSTS.has(hostname)) return false;
+
+  const origin = String(request.headers.origin ?? "").trim();
+  if (origin === "") {
+    // 缺少 Origin 时（如本地 curl/无头请求），至少要求前端自定义头，降低跨站与误触风险
+    return String(request.headers[CSRF_HEADER] ?? "") === "1";
+  }
+  try {
+    return new URL(origin).host.toLowerCase() === hostHeader;
+  } catch {
+    return false;
+  }
+}
+
+function hasId(collection, id) {
+  if (!collection) return false;
+  if (collection instanceof Set) return collection.has(id);
+  return Array.isArray(collection) && collection.includes(id);
 }
 
 /** 会话目录按 cwd 分桶，逐桶探测，避免自己计算桶名。 */
@@ -84,31 +103,16 @@ async function deleteSession(ctx, sessionId) {
     await workspaces?.stopSessionActivity?.(sessionId);
   } catch { /* 记录日志，不阻断删除 */ }
 
-  // 2) 从 live 表摘除
+  // 2) 从 live 表摘除 & 给持久化写句柄释放时间（Windows）
   if (live !== undefined) {
     try {
       const entry = registry.liveEntryFor(live);
       registry.detachEntered(entry);
     } catch { /* 同上 */ }
   }
-
-  // 3) 给持久化写句柄一点时间释放（Windows）
   await delay(200);
 
-  // 4) 工作区记账 / 归档 / 置顶
-  for (const workspace of workspaces?.list?.() ?? []) {
-    if (Array.isArray(workspace?.sessionIds) && workspace.sessionIds.includes(sessionId)) {
-      try { await workspace.detachSession(sessionId); } catch { /* 继续 */ }
-    }
-  }
-  if (workspaces?.archivedSessionIds?.includes(sessionId) === true) {
-    try { await workspaces.unarchiveSession(sessionId); } catch { /* 继续 */ }
-  }
-  if (workspaces?.pinnedSessionIds?.includes(sessionId) === true) {
-    try { await workspaces.unpinSession(sessionId); } catch { /* 继续 */ }
-  }
-
-  // 5) 删会话目录
+  // 3) 先删会话目录；若文件仍被占用导致 500，保留工作区记账便于用户重试，避免生成“界面不可见但磁盘仍在”的僵尸目录
   for (const dir of dirs) {
     try {
       await rm(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 150 });
@@ -119,7 +123,18 @@ async function deleteSession(ctx, sessionId) {
     }
   }
 
-  // 6) 删投影缓存（缺失不算失败）
+  // 4) 目录已删除后再清理工作区记账 / 归档 / 置顶与投影缓存
+  for (const workspace of workspaces?.list?.() ?? []) {
+    if (hasId(workspace?.sessionIds, sessionId)) {
+      try { await workspace.detachSession(sessionId); } catch { /* 继续 */ }
+    }
+  }
+  if (hasId(workspaces?.archivedSessionIds, sessionId)) {
+    try { await workspaces.unarchiveSession(sessionId); } catch { /* 继续 */ }
+  }
+  if (hasId(workspaces?.pinnedSessionIds, sessionId)) {
+    try { await workspaces.unpinSession(sessionId); } catch { /* 继续 */ }
+  }
   try {
     await rm(join(home, "storages", "session_projcache", "sessions", `${sessionId}.json`), { force: true });
   } catch { /* 忽略 */ }
@@ -154,6 +169,7 @@ export function apply(ctx) {
           for await (const chunk of request) {
             size += chunk.length;
             if (size > MAX_BODY_BYTES) {
+              response.once("finish", () => request.destroy());
               sendJson(response, 400, { ok: false, error: "请求体过大" });
               return;
             }
@@ -328,7 +344,7 @@ async function deleteOne(sessionId) {
   const response = await fetch(new URL("/dsh-session-manager/delete", location.origin), {
     method: "POST",
     credentials: "same-origin",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", "x-dsh-session-manager": "1" },
     body: JSON.stringify({ sessionId }),
   });
   const payload = await response.json().catch(() => null);
@@ -342,24 +358,24 @@ async function deleteOne(sessionId) {
 
 async function confirmDelete(ctx, ids, t, setProgress, setNotice) {
   const failed = [];
-  let deleted = 0;
+  const deletedIds = [];
   for (let index = 0; index < ids.length; index += 1) {
     setProgress({ done: index, total: ids.length });
     try {
       await deleteOne(ids[index]);
-      deleted += 1;
+      deletedIds.push(ids[index]);
     } catch (error) {
-      if (error?.status === 404) deleted += 1; // 磁盘上已不存在
+      if (error?.status === 404) deletedIds.push(ids[index]); // 磁盘上已不存在
       else failed.push(error.message);
     }
   }
   setProgress(null);
   try { await ctx.get("sessions")?.refresh?.(); } catch { /* 忽略 */ }
-  if (failed.length === 0) setNotice({ kind: "ok", text: t("notice.deleted", { count: deleted }) });
-  else setNotice({ kind: "warn", text: t("notice.partial", { done: deleted, failed: failed.length }) });
+  if (failed.length === 0) setNotice({ kind: "ok", text: t("notice.deleted", { count: deletedIds.length }) });
+  else setNotice({ kind: "warn", text: t("notice.partial", { done: deletedIds.length, failed: failed.length }) });
 
-  // 当前打开的会话被删：整页刷新重建上下文
-  if (ids.some((id) => window.location.href.includes(id))) window.location.reload();
+  // 仅当“当前打开的会话”确实删除成功时才整页刷新重建上下文
+  if (deletedIds.some((id) => window.location.href.includes(id))) window.location.reload();
 }
 ```
 

@@ -1,6 +1,6 @@
 ---
 name: safe-git-sync
-version: 1.2.0
+version: 1.3.0
 description: >-
   双向安全 Git 同步闭环：既涵盖安全拉取（远端修改或清空配置项时保留本地未提交的环境配置），
   也涵盖安全提交与推送（自动拦截泄露的密钥、本地配置文件、错误作者身份、错误远端/分支和误强推）。
@@ -117,18 +117,19 @@ git pull --ff-only
 - 若误暂存了本地配置文件，立即取消暂存且不丢失本地修改：`git reset HEAD -- <config-file>`。
 
 ### 2.2 运行自动推送前审计脚本
-运行配套的零依赖检查脚本 [pre_push_check.py](./scripts/pre_push_check.py)（`<SKILL_DIR>` 为当前 `SKILL.md` 所在目录；Windows 下优先使用 `py`）：
+运行配套的零依赖检查脚本 [pre_push_check.py](./scripts/pre_push_check.py)（`<SKILL_DIR>` 为当前 `SKILL.md` 所在目录；Windows 下优先使用 `py`，macOS/Linux 用 `python3`）：
 
 ```bash
-python "<SKILL_DIR>/scripts/pre_push_check.py" --repo . --public
+py "<SKILL_DIR>/scripts/pre_push_check.py" --repo . --public
+# 常用模式：--mode staged（pre-commit 快速只扫暂存区） / --mode push --remote origin --refs-stdin（pre-push 精确扫待推送分支）
 ```
 （对于需要保留工作邮箱的私有/公司内网仓库，省略 `--public`。）
 
 脚本会自动核验以下 4 项：
-1. **远端与分支确认**：输出精确的 `origin` URL 和目标分支。
-2. **作者与提交者（Author & Committer）身份检查**：同时检测生效的 Author 与 Committer 邮箱（含环境变量覆盖及未推送提交里的 `%ae`/`%ce`）；若公开仓库存在非 `noreply` 邮箱立即拦截。
-3. **危险文件名检查（暂存区 + 未推送提交全覆盖）**：拦截 `.env` / `.env.local`（自动放行安全的 `.env.example` / `.env.sample` / `.env.template`）、`config.local.*`、`*.bak`、`*.pem`、`*.key`、`*.p8`、`*.p12`、`*.pfx`、`*.keystore`、`*.sqlite*`、`*.db`、`id_rsa*`、`__pycache__`、`.DS_Store`。
-4. **密钥、Webhook 与隐私正则扫描**：扫描暂存区差异及每一个未推送提交（优先 `@{upstream}..HEAD`，其次 `origin/<branch>..HEAD`，新建仓库/首次推送自动回退 `HEAD --not --remotes`）中的 API Key（`sk-`、`ghp_`、`github_pat_`、`hf_`、`xoxb-`、`npm_`、`pypi-`、`AIza`、`AKIA`、`AKID`、`LTAI`、JWT）、飞书/钉钉/企微/Slack Webhook URL、`password=` 赋值和内网 RFC1918 IP。公开文档里的占位示例可在行末加 `pre-push-ignore` 注释豁免。
+1. **远端、分支与待推送引用确认**：输出精确的 `origin` URL、模式（`all`/`staged`/`push`）与目标分支；通过 `--refs-stdin` 读取 Git `pre-push` hook 传入的 `<local_ref> <local_sha> <remote_ref> <remote_sha>`，即便当前不在待推送分支、或推向第二个新建远端（`--remote <name>`），也能准确扫描。
+2. **作者与提交者（Author & Committer）身份检查**：使用 `\x1f` 分隔符读取提交记录（避免作者名含 `|` 跳过校验），同时检测生效的 Author 与 Committer 邮箱（含环境变量覆盖及未推送提交里的 `%ae`/`%ce`）；若公开仓库存在非 `noreply` 邮箱立即拦截。
+3. **危险文件名检查（覆盖非 ASCII/中文路径）**：统一开启 `-c core.quotepath=false` 并用 `-z` 按 `\0` 解析文件名（防止中文敏感文件名因引号转义绕过），拦截 `.env` / `.env.*`（自动放行 `.env.example` / `.env.sample` / `.env.template` / `.env.dist`）、`.envrc`、`config.local.*`、`*.bak`、`*.pem`、`*.key`、`*.p8`、`*.p12`、`*.pfx`、`*.jks`、`*.keystore`、`*.ppk`、`*.kdbx`、`*.ovpn`、`*.tfstate*`、`*.tfvars`、`.npmrc`、`.pypirc`、`.netrc`、`*.sqlite*`、`*.db`、`id_{rsa,dsa,ecdsa,ed25519}*`、`credentials.{json,yml,yaml}`、`service-account*.json`、`google-services.json`、`secret(s).{json,yml,yaml}`、`__pycache__`、`.DS_Store`、`Thumbs.db`。
+4. **密钥、数据库连接串、Webhook 与隐私正则扫描**：扫描暂存区差异及/或每一个待推送提交（禁用外部 diff 与 `noprefix` 干扰）中的 API Key（`sk-`、`sk_live_`/`rk_live_`、`ghp_`、`github_pat_`、`glpat-`、`hf_`、`xoxb-`、`npm_`、`pypi-`、`AIza`、`AKIA`、`AKID`、`LTAI`、JWT、`Authorization: Bearer ...`）、数据库带密码连接串、各类私钥 PEM 块（含 `DSA`/`ENCRYPTED`/`PGP`）、飞书/钉钉/企微/Slack Webhook URL、带引号硬编码赋值与无引号 `.env` 风格敏感赋值，以及内网 RFC1918 IP（逐个匹配过滤占位 IP，避免同行占位 IP 掩盖真实内网 IP）。公开文档里的占位示例可在行末加 `pre-push-ignore` 注释豁免。
 
 ### 2.3 提交、核验日志并安全推送
 1. 使用清晰的提交信息（如 Conventional Commits `<type>(<scope>): <subject>`）。

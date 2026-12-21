@@ -1,6 +1,6 @@
 ---
 name: ppt-review-studio
-version: 1.2.0
+version: 1.3.0
 description: >-
   端到端 PPT 制作、真实渲染自检与逐页交互批注审阅工作流。适用于用户需要新建、重做、精修或
   迭代 PowerPoint（.pptx）演示文稿的场景——尤其是需要视觉核验、演讲备注与结构化反馈闭环的
@@ -52,10 +52,10 @@ description: >-
 
 ### 第 4 步：打包可交互 HTML 预览与批注台
 
-运行配套脚本 [build_preview_studio.py](./scripts/build_preview_studio.py)（`<SKILL_DIR>` 为当前 `SKILL.md` 所在目录；Windows 下优先用 `py`），生成独立的单文件 HTML 审阅台（若图片张数与 `.pptx` 页数不一致会自动告警以防混入旧渲染废页）：
+运行配套脚本 [build_preview_studio.py](./scripts/build_preview_studio.py)（`<SKILL_DIR>` 为当前 `SKILL.md` 所在目录；Windows 下优先用 `py`，macOS/Linux 用 `python3`），生成独立的单文件 HTML 审阅台（图片张数与 `.pptx` 页数不一致、`--pptx` 路径不存在或缺少 Pillow 压缩时都会给出告警）：
 
 ```bash
-python "<SKILL_DIR>/scripts/build_preview_studio.py" \
+py "<SKILL_DIR>/scripts/build_preview_studio.py" \
   --slides-dir ./rendered_slides \
   --pptx ./output_deck.pptx \
   --output ./ppt_preview_studio.html \
