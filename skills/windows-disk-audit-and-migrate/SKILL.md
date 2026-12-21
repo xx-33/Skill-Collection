@@ -1,6 +1,6 @@
 ---
 name: windows-disk-audit-and-migrate
-version: 1.0.0
+version: 1.1.0
 description: >-
   Safe Windows disk space auditing, four-tier risk-classified cleanup planning
   (A/B/C/D), and zero-data-loss migration of large application/cache/agent
@@ -54,7 +54,17 @@ or item number (e.g., "clean A1–A3 and migrate B1"):
 | **C (Review First)** | User downloads, installers, old backups | `Downloads/*.exe`/`*.zip`, old `.bak` folders, duplicate archives, Recycle Bin | Show exact list & sizes; let user cherry-pick |
 | **D (Do Not Touch)** | OS core & active credentials/configs | `C:\Windows\WinSxS`, `System32`, active `.ssh`, credential stores, unknown AppData databases | Explicitly marked hands-off |
 
-Always state **estimated recoverable GB** per item before asking for approval.
+Always state **estimated size / recoverable GB** per item before asking for approval, and close the plan with a **Summary & Reconciliation Table** so the user sees both per-tier subtotals and the full-disk picture:
+
+| Summary Row | Meaning | Note |
+| :--- | :--- | :--- |
+| **A Total** | Safe-to-clean subtotal | Immediately reclaimable via deletion |
+| **B Total** | Safe-to-migrate subtotal | Preserved on target drive; reclaimed on `C:` only after deleting `.pre-migrate-bak` |
+| **C Total** | Review-first subtotal | Upper bound only; user cherry-picks |
+| **D Total** | Do-not-touch subtotal | System/core/active-data footprint (explicitly mark any OS-protected or unscanned paths) |
+| **All-Tiers Total (A+B+C+D)** | Grand total across every tier | Cross-check against the drive's actual **Used GB** and note any unscanned/uncategorized gap |
+
+Also state **projected free space on the target drive** (before → after) for the recommended action set so totals are never misread as all-deletable.
 
 ### Step 3: Zero-Data-Loss Directory Migration (NTFS Junction Pattern)
 

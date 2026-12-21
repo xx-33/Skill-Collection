@@ -2,6 +2,11 @@
 
 记录 `Skill-Collection` 中各 Skill 的版本演进与重要改动，方便多设备 `git pull` 后快速了解变更。
 
+## 2026-12-21
+
+### Changed
+- `windows-disk-audit-and-migrate` (`1.1.0`)：要求 Step 2 清单末尾固定输出 A/B/C/D 各分类小计、全部类型总计（`A+B+C+D`）及与磁盘已用空间的对账说明
+
 ## 2026-12-10
 
 ### Added

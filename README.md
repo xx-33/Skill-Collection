@@ -28,7 +28,7 @@
 | :--- | :--- | :--- | :--- |
 | `cross-agent-handoff` | 跨 AI 工具无缝接力交接：只读定位并流式抽取 Codex / Claude Code / Antigravity / CodeBuddy / WorkBuddy 等本地会话，自动脱敏并与工作区交叉核验，秒级生成交接简报续跑 | `scripts/extract_recent_sessions.py` | [SKILL.md](./skills/cross-agent-handoff/SKILL.md) |
 | `llm-api-relay-doctor` | OpenAI / Anthropic 协议接口与第三方中转站低消耗体检：用 `max_tokens=4` 测通模型目录、延迟、流式 SSE、Tool Calling、思考链与识图能力，不落盘明文 Key | `scripts/probe_relay.py` | [SKILL.md](./skills/llm-api-relay-doctor/SKILL.md) |
-| `windows-disk-audit-and-migrate` | Windows 磁盘体检、A/B/C/D 四级风险清理清单与零丢数据大目录迁移（校验拷贝 + NTFS 软链 `mklink /J` + 回滚安全网） | `scripts/audit_disk_usage.py` | [SKILL.md](./skills/windows-disk-audit-and-migrate/SKILL.md) |
+| `windows-disk-audit-and-migrate` | Windows 磁盘体检、A/B/C/D 四级风险清理清单（含分类小计与全量空间对账）与零丢数据大目录迁移（校验拷贝 + NTFS 软链 `mklink /J` + 回滚安全网） | `scripts/audit_disk_usage.py` | [SKILL.md](./skills/windows-disk-audit-and-migrate/SKILL.md) |
 
 ### 4. 特定工具专项（Tool-Specific）
 
