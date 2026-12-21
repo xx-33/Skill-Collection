@@ -1,11 +1,12 @@
 ---
 name: safe-git-sync
-version: 1.3.0
+version: 1.3.1
 description: >-
   双向安全 Git 同步闭环：既涵盖安全拉取（远端修改或清空配置项时保留本地未提交的环境配置），
   也涵盖安全提交与推送（自动拦截泄露的密钥、本地配置文件、错误作者身份、错误远端/分支和误强推）。
   适用于 `git pull` 因本地配置冲突失败、需要将远端新增配置字段合并到本地，或向任何公开/共享
   Git 仓库提交推送前的场景。不适用于只读的 `git status`/`git log` 查看。
+  Keywords: git pull preserve local config, pre-push secret scan, noreply git author check, force-push guard.
 ---
 
 # 安全 Git 同步（安全拉取 + 安全提交与推送）

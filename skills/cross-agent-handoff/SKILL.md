@@ -1,10 +1,11 @@
 ---
 name: cross-agent-handoff
-version: 1.3.0
+version: 1.3.1
 description: >-
-  跨 AI 编程工具（Codex、Claude Code、Antigravity、CodeBuddy、WorkBuddy、Cursor 等）的只读会话发现、
+  跨 AI 编程工具（Codex、Antigravity、Gemini CLI、CodeBuddy、WorkBuddy、Cursor 等）的只读会话发现、
   上下文抽取与结构化任务交接。适用于用户要求读取另一个 AI 工具的近期对话并接力未完成任务、诊断上一个
   Agent 哪里做错了，或在切换模型/耗尽额度前生成精简交接简报的场景。不适用于无外部会话历史参与的同会话任务。
+  Keywords: session handoff, resume chat transcript, cross-agent context transfer, jsonl session digest.
 ---
 
 # 跨 Agent 任务交接（无缝多工具接力）
@@ -27,8 +28,7 @@ description: >-
 | 工具 | 常见本地会话位置 |
 | :--- | :--- |
 | **Codex (OpenAI)** | `~/.codex/sessions/**/*.jsonl`、`~/.codex/archived_sessions/`、`~/.codex/state_*.sqlite`（`threads` 表） |
-| **Claude Code** | `~/.claude/projects/**/*.jsonl` |
-| **Antigravity** | `~/.gemini/antigravity/brain/<uuid>/.system_generated/logs/transcript.jsonl`（原生解析 `USER_INPUT` / `PLANNER_RESPONSE` + `tool_calls`） |
+| **Antigravity** | `~/.gemini/antigravity/brain/<uuid>/.system_generated/logs/transcript.jsonl`（原生解析 `USER_INPUT` / `PLANNER_RESPONSE` + `tool_calls`，默认跳过无用户轮次的内部 subagent 日志） |
 | **Gemini CLI** | `~/.gemini/tmp/**/*.jsonl` |
 | **CodeBuddy (CLI / IDE)** | `~/.codebuddy/projects/**/*.jsonl`；IDE 目录 `%LOCALAPPDATA%/CodeBuddyExtension/Data/*/CodeBuddyIDE/*/history/` 为专有 `.json` 格式（脚本会如实提示文件数，不做盲猜解析） |
 | **WorkBuddy** | `~/.workbuddy/projects/**/*.jsonl` |

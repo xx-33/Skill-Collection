@@ -3,7 +3,7 @@
 """
 Read-only cross-agent session discovery and redacted transcript extractor.
 
-Supports standard JSONL session formats from Codex, Claude Code, Antigravity
+Supports standard JSONL session formats from Codex, Antigravity
 (`USER_INPUT` / `PLANNER_RESPONSE` + `tool_calls`), Gemini CLI, CodeBuddy CLI,
 and WorkBuddy, plus read-only inspection of Codex SQLite thread indexes
 (following symlinks/junctions automatically). Also reports non-JSONL stores
@@ -26,7 +26,7 @@ import sys
 from pathlib import Path
 
 
-VALID_TOOLS = ("codex", "claude", "antigravity", "gemini-cli", "codebuddy", "workbuddy", "dsh", "custom")
+VALID_TOOLS = ("codex", "antigravity", "gemini-cli", "codebuddy", "workbuddy", "dsh", "custom")
 
 
 def configure_stdio():
@@ -136,7 +136,6 @@ def discover_roots(extra_dirs=None):
     dsh_home = Path(os.environ.get("DSH_HOME", str(home / ".dsh")))
     candidates = {
         "codex": [home / ".codex" / "sessions", home / ".codex" / "archived_sessions"],
-        "claude": [home / ".claude" / "projects"],
         "antigravity": [home / ".gemini" / "antigravity" / "brain"],
         "gemini-cli": [home / ".gemini" / "tmp"],
         "codebuddy": [home / ".codebuddy" / "projects"],
@@ -157,7 +156,7 @@ def discover_roots(extra_dirs=None):
         for p in paths:
             try:
                 rp = Path(os.path.realpath(str(p)))
-                key = str(rp).lower()
+                key = os.path.normcase(str(rp))
                 if rp.exists() and rp.is_dir() and key not in seen:
                     seen.add(key)
                     real_paths.append(rp)
@@ -200,7 +199,7 @@ def list_codex_sqlite_threads(limit: int = 5):
 
 
 def extract_tail_title(path: Path, tail_bytes: int = 65_536) -> str:
-    """Scan the end of large JSONL files for Claude Code `ai-title` entries."""
+    """Scan the end of large JSONL files for trailing `ai-title` entries."""
     try:
         sz = path.stat().st_size
         with path.open("rb") as fh:
@@ -336,7 +335,7 @@ def parse_jsonl_turns(path: Path, max_line_bytes: int = 300_000, max_read_bytes:
     return title, turns
 
 
-def cmd_list(tool_filter: str, limit: int, extra_dirs):
+def cmd_list(tool_filter: str, limit: int, extra_dirs, include_subagents: bool = False):
     if tool_filter and tool_filter.lower() not in VALID_TOOLS:
         print(f"[error] Unknown --tool '{tool_filter}'. Valid: {', '.join(VALID_TOOLS)}", file=sys.stderr)
         sys.exit(2)
@@ -381,15 +380,25 @@ def cmd_list(tool_filter: str, limit: int, extra_dirs):
                         )
 
     entries.sort(key=lambda x: x[0], reverse=True)
-    for mtime, sz, tool, jf in entries[:limit]:
+    shown = 0
+    skipped_subagents = 0
+    for mtime, sz, tool, jf in entries:
+        if shown >= limit:
+            break
         ts = dt.datetime.fromtimestamp(mtime).strftime("%Y-%m-%d %H:%M")
         fast_cap = 256_000 if sz > 2 * 1024 * 1024 else 0
         title, turns = parse_jsonl_turns(jf, max_read_bytes=fast_cap)
-        turn_label = f"{len(turns):3d}+" if fast_cap else f"{len(turns):3d} "
         first_user = next((t for r, t in turns if r == "user"), "")
+        if tool == "antigravity" and not include_subagents and not first_user and not title:
+            skipped_subagents += 1
+            continue
+        shown += 1
+        turn_label = f"{len(turns):3d}+" if fast_cap else f"{len(turns):3d} "
         preview = title or redact_and_clean(first_user, 90) or "(no text preview)"
         print(f"[{tool:11s}] {ts} | {turn_label} turns | {sz // 1024:5d} KB | {preview}")
         print(f"              {jf}")
+    if skipped_subagents:
+        print(f"  (skipped {skipped_subagents} subagent/background transcript(s) without user turns; pass --include-subagents to show)")
 
     if not tool_filter or tool_filter.lower() == "codex":
         sq_rows = list_codex_sqlite_threads(limit=min(limit, 5))
@@ -435,6 +444,11 @@ def main():
     )
     parser.add_argument("--extra-dir", action="append", default=[], help="Additional session root directory to scan")
     parser.add_argument("--limit", type=int, default=10, help="Max sessions to list (default: 10)")
+    parser.add_argument(
+        "--include-subagents",
+        action="store_true",
+        help="Include internal subagent transcripts that have no user input turns",
+    )
     parser.add_argument("--file", default="", help="Specific .jsonl session file to extract a redacted digest from")
     parser.add_argument("--max-turns", type=int, default=20, help="Max turns to show in digest (default: 20)")
     args = parser.parse_args()
@@ -442,7 +456,7 @@ def main():
     if args.file:
         cmd_extract(Path(args.file), max(4, args.max_turns))
     else:
-        cmd_list(args.tool, max(1, args.limit), args.extra_dir)
+        cmd_list(args.tool, max(1, args.limit), args.extra_dir, include_subagents=args.include_subagents)
 
 
 if __name__ == "__main__":

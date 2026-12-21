@@ -301,7 +301,7 @@ def main():
     print()
 
     models_to_test = [m.strip() for m in args.models.split(",") if m.strip()]
-    if m_code in (401, 429):
+    if m_code == 429 or (m_code == 401 and (args.protocol != "anthropic" or not models_to_test)):
         label = "authentication failure (HTTP 401)" if m_code == 401 else "rate limit (HTTP 429)"
         print(f"Stopped early after `GET /models` returned {label}.")
         sys.exit(2)

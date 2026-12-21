@@ -6,6 +6,7 @@ description: >-
   产品/设计方案，并希望在动代码前获得坦率评审、视觉打磨建议或极简减法方案的场景。输出按
   P0/P1/P2 排序的 Markdown 评审报告与具体可执行修复项，并可选衔接 `interactive-ui-preview`。
   不适用于用户明确要求跳过评审、直接写代码的场景。
+  Keywords: UI/UX design review, visual critique, layout hierarchy audit, contrast check, feature simplification.
 ---
 
 # 产品与 UI 深度评审（只读设计审视）

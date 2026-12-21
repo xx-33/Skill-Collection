@@ -6,6 +6,7 @@ description: >-
   适用于新建页面/屏幕、重做布局或视觉层级、对比 UI 方案（A/B 方案）、重构交互组件
   （弹窗、抽屉、底部面板、卡片、表单、导航），或用户希望在动业务代码前先看视觉效果的场景。
   不适用于微小文案修改、单行样式微调、纯后端逻辑，或用户明确要求跳过预览直接改代码。
+  Keywords: interactive HTML prototype, UI preview first, mockup before code, A/B layout comparison.
 ---
 
 # 可交互 UI 预览（原型先行，代码在后）

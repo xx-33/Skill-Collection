@@ -6,6 +6,7 @@ description: >-
   适用于用户丢来一个不熟悉的仓库或压缩包，询问它是做什么的、本机能不能跑、怎么最快跑起来，
   或从哪里开始二开改代码的场景。在安装依赖前先核验真实硬件/系统/运行时门槛，输出精炼架构图、
   最小可跑通命令和二开修改入口。不适用于用户已熟悉的仓库或直接修 Bug 的任务。
+  Keywords: codebase walkthrough, unfamiliar repo onboarding, zip archive audit, hardware feasibility precheck.
 ---
 
 # 陌生仓库上手指南（10 分钟代码库速通）

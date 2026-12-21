@@ -98,7 +98,7 @@ SECRET_PATTERNS = [
     (
         "Unquoted .env secret assignment",
         re.compile(
-            r"""^\s*(?:export\s+)?(?:[A-Z0-9_]*_)?(?:PASSWORD|PASSWD|SECRET|API_KEY|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY)(?:_[A-Z0-9_]*)?=(?!<|\$|your[-_]|example|placeholder|change[-_]?me|xxx|\*\*\*|true\b|false\b|none\b)[^\s'"#]{6,}\s*$"""
+            r"""^\s*(?:export\s+)?(?:[A-Z0-9_]*_)?(?:PASSWORD|PASSWD|SECRET|API_KEY|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY)(?:_(?:KEY|TOKEN|SECRET|VALUE|[0-9]+))?=(?!<|\$|your[-_]|example|placeholder|change[-_]?me|xxx|\*\*\*|true\b|false\b|none\b)[^\s'"#()]{6,}\s*$"""
         ),
     ),
 ]

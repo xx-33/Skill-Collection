@@ -47,13 +47,13 @@ def is_cloud_placeholder(st) -> bool:
 
 
 def dir_size_bytes(path: Path, max_depth: int = 8, watch_dirs=None):
-    """Return (local_bytes, truncated, denied, cloud_bytes, watch_totals)."""
+    """Return (local_bytes, truncated, denied, cloud_bytes, watch_stats)."""
     total = 0
     cloud_total = 0
     truncated = False
     denied = 0
     watch_norm = {os.path.normcase(os.path.normpath(str(p))): str(p) for p in (watch_dirs or [])}
-    watch_totals = {orig: 0 for orig in watch_norm.values()}
+    watch_stats = {orig: {"bytes": 0, "denied": 0, "truncated": False} for orig in watch_norm.values()}
     stack = [(str(path), 0, [])]  # (dir_path, depth, active_watch_keys)
 
     while stack:
@@ -62,6 +62,7 @@ def dir_size_bytes(path: Path, max_depth: int = 8, watch_dirs=None):
         cur_watches = active_watches
         if cur_norm in watch_norm:
             cur_watches = active_watches + [watch_norm[cur_norm]]
+        eff_max_depth = max_depth + 2 if cur_watches else max_depth
         try:
             with os.scandir(cur) as it:
                 for entry in it:
@@ -76,19 +77,25 @@ def dir_size_bytes(path: Path, max_depth: int = 8, watch_dirs=None):
                             else:
                                 total += sz
                                 for wk in cur_watches:
-                                    watch_totals[wk] += sz
+                                    watch_stats[wk]["bytes"] += sz
                         elif entry.is_dir(follow_symlinks=False):
                             if getattr(st, "st_file_attributes", 0) & FILE_ATTRIBUTE_REPARSE_POINT:
                                 continue
-                            if depth < max_depth:
+                            if depth < eff_max_depth:
                                 stack.append((entry.path, depth + 1, cur_watches))
                             else:
                                 truncated = True
+                                for wk in cur_watches:
+                                    watch_stats[wk]["truncated"] = True
                     except OSError:
                         denied += 1
+                        for wk in cur_watches:
+                            watch_stats[wk]["denied"] += 1
         except OSError:
             denied += 1
-    return total, truncated, denied, cloud_total, watch_totals
+            for wk in cur_watches:
+                watch_stats[wk]["denied"] += 1
+    return total, truncated, denied, cloud_total, watch_stats
 
 
 def is_reparse_point(path: Path) -> bool:
@@ -328,7 +335,17 @@ def main():
         for ep, role in win_sub_roots:
             key = str(ep)
             if key in win_watch_totals:
-                print(f"| {fmt_gb(win_watch_totals[key])} | `{ep}` | {role} | computed in Windows pass |")
+                ws = win_watch_totals[key]
+                wnotes = []
+                if ws["bytes"] == 0 and ws["denied"] > 0:
+                    wnotes.append("access denied (run elevated)")
+                elif ws["denied"] > 0:
+                    wnotes.append(f"{ws['denied']} unreadable")
+                if ws["truncated"]:
+                    wnotes.append("depth-capped")
+                if not wnotes:
+                    wnotes.append("computed in Windows pass")
+                print(f"| {fmt_gb(ws['bytes'])} | `{ep}` | {role} | {'; '.join(wnotes)} |")
 
         root_rows.sort(key=lambda x: x[0], reverse=True)
         for sz, p, role, note in root_rows:

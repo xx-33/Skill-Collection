@@ -5,6 +5,7 @@ description: >-
   实质性任务（读/写/改文件、执行命令、调用 API、系统操作）的个人工作风格与执行纪律。
   涵盖结论先行分级汇报、API 限流与并发控制、工具选择避坑、四级敏感操作风险门禁、受限权限
   处理以及长任务断点续传。跳过纯闲聊或简单问答。
+  Keywords: conclusion-first reporting, rate-limit backoff, risk-tier confirmation gate, checkpoint resume.
 ---
 
 # Work Style & Task Execution

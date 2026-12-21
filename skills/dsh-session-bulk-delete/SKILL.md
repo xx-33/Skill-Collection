@@ -8,6 +8,7 @@ description: >-
   能力、扩展客户端面板或右键菜单，或排查插件不加载、菜单项不出现、侧栏入口无反应等问题。不适用于与 dsh
   插件无关的 Web 前端改造，也不适用于只想隐藏会话的场景（官方「归档会话」已足够）。删除不可恢复，
   涉及用户数据时必须先确认范围。
+  Keywords: DeepSeek Harness, dsh plugin, Cordis, bulk delete sessions, contextMenus, sidebar panel.
 ---
 
 # dsh 会话删除 / 批量删除插件
@@ -81,13 +82,13 @@ Host 端提供真正的磁盘删除路由，客户端提供单删菜单和批量
 
 1. 请求各 provider 停止该会话正在运行的工作（`workspaceRegistry.stopSessionActivity(sessionId)`）
 2. 从 Host live 会话表摘除（`sessions.get(id)` → `liveEntryFor` → `detachEntered`），否则刷新后仍显示
-3. 从工作区记账 `sessionIds`、归档集合、置顶集合移除（`detachSession` / `unarchiveSession` / `unpinSession`）
-4. 短延迟后删除 `$DSH_HOME/sessions/<工作区桶>/<sessionId>/`（`rm` 带 `maxRetries`，Windows 文件占用需要重试）
+3. 短延迟后先删除 `$DSH_HOME/sessions/<工作区桶>/<sessionId>/`（`rm` 带 `maxRetries`；若文件仍被锁返回 500 时保留工作区记账，避免产生不可见的僵尸目录）
+4. 目录删除成功后再从工作区记账 `sessionIds`、归档集合、置顶集合移除（`detachSession` / `unarchiveSession` / `unpinSession`）
 5. 删除 `$DSH_HOME/storages/session_projcache/sessions/<sessionId>.json`（缺失不算失败）
 
 路由的安全与错误约定（沿用即可）：
 
-- 仅同源：`Host` 头存在，带 `Origin` 时必须与 `Host` 一致，否则 403
+- 仅本机同源：`Host` 头须为 loopback（`localhost` / `127.0.0.1` / `[::1]`）；带 `Origin` 时须与 `Host` 一致，缺少 `Origin` 时须携带自定义头 `x-dsh-session-manager: 1`，否则 403
 - 会话 id 必须匹配 `^session-[A-Za-z0-9][A-Za-z0-9._-]{0,79}$`，否则 400
 - 请求体上限 16 KB；非 POST 返回 405
 - 会话目录和 live 记录都不存在时返回 404；删除失败返回 500

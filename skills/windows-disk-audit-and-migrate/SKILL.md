@@ -1,11 +1,12 @@
 ---
 name: windows-disk-audit-and-migrate
-version: 1.4.0
+version: 1.4.1
 description: >-
   安全的 Windows 磁盘空间审计、四级风险分类清理计划（A/B/C/D），以及通过校验拷贝 + NTFS
   目录联接（`mklink /J`）将大型应用/缓存/Agent 数据目录无损迁移出系统盘（C 盘）。适用于用户反馈
   C 盘空间不足、需要分级清理清单，或想把大体积应用/工具数据迁到其他盘且不破坏程序、不丢历史记录
   的场景。不适用于单个文件的常规删除或非 Windows 任务。
+  Keywords: Windows C drive full, disk space cleanup audit, robocopy migrate folder, NTFS junction mklink.
 ---
 
 # Windows 磁盘审计与安全目录迁移

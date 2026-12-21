@@ -4,8 +4,9 @@
 Local & CI validator for Skill-Collection (Python stdlib only).
 
 Runs:
-  1. Skill metadata, kebab-case naming, semver version, README link & count checks
-     (optionally auto-updating the README header count with `--update-readme`)
+  1. Skill metadata, kebab-case naming, semver version, bilingual `Keywords:`,
+     Claude-free policy, README link & count checks, and git-diff version/CHANGELOG
+     alignment whenever `skills/<name>/scripts/` changes
   2. Python syntax compilation for all scripts in `skills/` and `scripts/`
   3. Functional & security regression tests covering:
      - `pre_push_check.py` (Chinese filenames, secret/DB/PEM/Bearer patterns, pipe in author name,
@@ -68,11 +69,70 @@ def run(cmd, cwd=None, env=None, input_text=None):
     )
 
 
+def parse_semver(text: str):
+    m = re.search(r"^---\r?\n(.*?)\r?\n---", text, flags=re.S)
+    if not m:
+        return None
+    vm = re.search(r"^version:\s*['\"]?(\d+)\.(\d+)\.(\d+)['\"]?\s*$", m.group(1), flags=re.M)
+    if not vm:
+        return None
+    return (int(vm.group(1)), int(vm.group(2)), int(vm.group(3)))
+
+
+def check_script_version_alignment(repo_root: Path, errors: list):
+    """Enforce AGENTS.md rule: changing skills/<name>/scripts/* requires version bump + CHANGELOG entry."""
+    base_ref = ""
+    if run(["git", "rev-parse", "--verify", "origin/main"], cwd=repo_root).returncode == 0:
+        head_sha = run(["git", "rev-parse", "HEAD"], cwd=repo_root).stdout.strip()
+        orig_sha = run(["git", "rev-parse", "origin/main"], cwd=repo_root).stdout.strip()
+        dirty = bool(run(["git", "status", "--porcelain"], cwd=repo_root).stdout.strip())
+        if dirty or head_sha != orig_sha:
+            base_ref = "origin/main"
+    if not base_ref and run(["git", "rev-parse", "--verify", "HEAD~1"], cwd=repo_root).returncode == 0:
+        base_ref = "HEAD~1"
+    if not base_ref:
+        return
+
+    diff_res = run(["git", "-c", "core.quotepath=false", "diff", "--name-only", base_ref], cwd=repo_root)
+    if diff_res.returncode != 0:
+        return
+
+    touched_script_skills = set()
+    for rel in diff_res.stdout.splitlines():
+        parts = rel.strip().replace("\\", "/").split("/")
+        if len(parts) >= 4 and parts[0] == "skills" and parts[2] == "scripts":
+            if (repo_root / "skills" / parts[1] / "SKILL.md").is_file():
+                touched_script_skills.add(parts[1])
+
+    if not touched_script_skills:
+        return
+
+    changelog = (repo_root / "CHANGELOG.md").read_text(encoding="utf-8") if (repo_root / "CHANGELOG.md").is_file() else ""
+    latest_section = changelog.split("\n## ", 2)[1] if "\n## " in changelog else changelog
+
+    for sname in sorted(touched_script_skills):
+        cur_md = (repo_root / "skills" / sname / "SKILL.md").read_text(encoding="utf-8")
+        cur_ver = parse_semver(cur_md)
+        old_show = run(["git", "show", f"{base_ref}:skills/{sname}/SKILL.md"], cwd=repo_root)
+        if old_show.returncode == 0 and cur_ver:
+            old_ver = parse_semver(old_show.stdout)
+            if old_ver and cur_ver <= old_ver:
+                errors.append(
+                    f"Modified scripts in 'skills/{sname}/scripts/' without bumping version "
+                    f"(current {cur_ver} <= {base_ref} {old_ver})"
+                )
+        if f"`{sname}`" not in latest_section:
+            errors.append(f"Modified scripts in 'skills/{sname}/scripts/' without recording `{sname}` in top CHANGELOG.md section")
+
+
 def validate_metadata(repo_root: Path, update_readme: bool = False):
     skills_dir = repo_root / "skills"
     readme_path = repo_root / "README.md"
     readme = readme_path.read_text(encoding="utf-8")
     errors = []
+
+    if (repo_root / "CLAUDE.md").exists():
+        errors.append("CLAUDE.md must not exist in this repository (prohibited by repo policy)")
 
     if not skills_dir.is_dir():
         raise SystemExit("Missing skills/ directory")
@@ -121,6 +181,10 @@ def validate_metadata(repo_root: Path, update_readme: bool = False):
 
         if not re.search(r"^description:\s*\S+", fm, flags=re.M):
             errors.append(f"Missing or empty frontmatter 'description' in {skill_md}")
+        elif "Keywords:" not in fm:
+            errors.append(f"Missing English 'Keywords:' trigger hints in frontmatter 'description' of {skill_md}")
+        if re.search(r"\bclaude\b", text, flags=re.I):
+            errors.append(f"Prohibited 'Claude' reference found in {skill_md}")
 
         expected_link = f"./skills/{d.name}/SKILL.md"
         if expected_link not in readme:
@@ -141,6 +205,8 @@ def validate_metadata(repo_root: Path, update_readme: bool = False):
     for linked in re.findall(r"\(\./skills/([^/]+)/SKILL\.md\)", readme):
         if not (skills_dir / linked / "SKILL.md").is_file():
             errors.append(f"Broken README.md skill link: ./skills/{linked}/SKILL.md")
+
+    check_script_version_alignment(repo_root, errors)
 
     if errors:
         print("METADATA VALIDATION FAILED:")
@@ -185,8 +251,16 @@ def run_regression_tests(repo_root: Path):
         assert run(["git", "config", "user.name", "tester"], cwd=rdir).returncode == 0
         assert run(["git", "config", "user.email", "12345+tester@users.noreply.github.com"], cwd=rdir).returncode == 0
 
-        # 1a) Clean + .env.example PASS
-        (rdir / "hello.md").write_text("# Clean doc\n", encoding="utf-8")
+        # 1a) Clean + .env.example + benign metadata names (_HEADER/_ALGO/_PATH/_URL/func call) PASS
+        (rdir / "hello.md").write_text(
+            "# Clean doc\n"
+            "API_KEY_HEADER=X-Custom-Api-Key\n"
+            "PASSWORD_HASH_ALGO=pbkdf2_sha256\n"
+            "SECRET_FILE_PATH=/etc/app/secret.txt\n"
+            "ACCESS_TOKEN_URL=https://oauth.example.com/token\n"
+            "SECRET_KEY=os.getenv(ENV_KEY)\n",
+            encoding="utf-8",
+        )
         (rdir / ".env.example").write_text("API_KEY=your-placeholder\n", encoding="utf-8")
         assert run(["git", "add", "hello.md", ".env.example"], cwd=rdir).returncode == 0
         assert run([py, str(pre_push), "--repo", str(rdir), "--public"]).returncode == 0
@@ -340,6 +414,7 @@ def run_regression_tests(repo_root: Path):
         c_ro.close()
 
         assert run([py, str(extractor), "--list", "--tool", "no-such-tool"]).returncode == 2
+        assert run([py, str(extractor), "--list", "--tool", "claude"]).returncode == 2
         print("PASS: extract_recent_sessions.py (Antigravity schema, deep redaction, BOM/tail title, SQLite URI, --tool check)")
 
         # --- 3. build_preview_studio.py ---
@@ -510,25 +585,28 @@ def run_regression_tests(repo_root: Path):
         (sample_root / "Temp" / "a.bin").write_bytes(b"x" * 100)
         (sample_root / "other.bin").write_bytes(b"y" * 50)
         tot, _, _, c_tot, wt = adu.dir_size_bytes(sample_root, max_depth=4, watch_dirs=[sample_root / "Temp"])
-        assert tot == 150 and c_tot == 0 and wt[str(sample_root / "Temp")] == 100
+        assert tot == 150 and c_tot == 0 and wt[str(sample_root / "Temp")]["bytes"] == 100
         if os.name == "nt":
             assert run([py, str(disk_auditor), "--drive", "Q"]).returncode == 1
         print("PASS: audit_disk_usage.py (single-pass watch_dirs + missing-drive exit code)")
 
         # --- 6. sync_local.py ---
         fake_home = tmp / "fake_home"
-        (fake_home / ".gemini").mkdir(parents=True)
+        stale_ws = fake_home / ".gemini/config/skills/work-style-task-execution"
+        stale_ws.mkdir(parents=True)
+        (stale_ws / "SKILL.md").write_text("old copy\n", encoding="utf-8")
         (fake_home / ".codex").mkdir(parents=True)
-        p_sync = run([py, str(sync_local), "--home", str(fake_home), "--sync-work-style-rule"])
+        p_sync = run([py, str(sync_local), "--home", str(fake_home), "--replace-copies", "--sync-work-style-rule"])
         assert p_sync.returncode == 0, f"{p_sync.stdout} {p_sync.stderr}"
         assert (fake_home / ".gemini/config/skills/safe-git-sync/SKILL.md").is_file()
         assert not (fake_home / ".gemini/config/skills/dsh-session-bulk-delete").exists()
         assert not (fake_home / ".gemini/config/skills/work-style-task-execution").exists(), "work-style double mounted!"
         assert "Work Style & Task Execution" in (fake_home / ".gemini/GEMINI.md").read_text(encoding="utf-8")
 
-        # --only typo warns and exits 1
+        # --only typo warns and exits 1 & --tools claude is rejected
         p_typo = run([py, str(sync_local), "--home", str(fake_home), "--only", "nonexistent-skill"])
         assert p_typo.returncode == 1 and "Unknown skill" in p_typo.stderr
+        assert run([py, str(sync_local), "--home", str(fake_home), "--tools", "claude"]).returncode == 1
 
         # --prune removes dangling link pointing into a temp repo copy, preserves unrelated link
         mini_repo = tmp / "mini_repo"
@@ -536,13 +614,13 @@ def run_regression_tests(repo_root: Path):
         shutil.copytree(repo_root / "skills" / "safe-git-sync", mini_repo / "skills" / "safe-git-sync")
         shutil.copytree(repo_root / "skills" / "product-ui-critique", mini_repo / "skills" / "product-ui-critique")
         mini_home = tmp / "mini_home"
-        (mini_home / ".claude").mkdir(parents=True)
+        (mini_home / ".codebuddy").mkdir(parents=True)
         assert run([py, str(mini_repo / "scripts/sync_local.py"), "--home", str(mini_home)]).returncode == 0
         shutil.rmtree(mini_repo / "skills" / "product-ui-critique")
         p_prune = run([py, str(mini_repo / "scripts/sync_local.py"), "--home", str(mini_home), "--prune"])
         assert p_prune.returncode == 0 and "PRUNED" in p_prune.stdout, p_prune.stdout
-        assert not (mini_home / ".claude/skills/product-ui-critique").exists() and not (mini_home / ".claude/skills/product-ui-critique").is_symlink()
-        print("PASS: sync_local.py (work-style dedup, --only validation, --prune dangling link cleanup)")
+        assert not (mini_home / ".codebuddy/skills/product-ui-critique").exists() and not (mini_home / ".codebuddy/skills/product-ui-critique").is_symlink()
+        print("PASS: sync_local.py (work-style dedup + plain copy backup, --only validation, --prune dangling link cleanup)")
 
         # --- 7. dsh-session-bulk-delete factory snippet ---
         if shutil.which("node"):

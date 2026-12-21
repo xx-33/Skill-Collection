@@ -4,9 +4,9 @@
 Zero-dependency multi-agent local skill linker & rule synchronizer (Python stdlib only).
 
 Mounts skills from this repository into detected local AI coding tools
-(Antigravity, Claude Code, Codex, CodeBuddy, WorkBuddy) using zero-admin NTFS
-junctions on Windows (`mklink /J`) or symlinks on macOS/Linux (or `--mode copy`),
-so a single `git pull` in Skill-Collection updates every tool immediately.
+(Antigravity, Codex, CodeBuddy, WorkBuddy) using zero-admin NTFS junctions on
+Windows (`mklink /J`) or symlinks on macOS/Linux (or `--mode copy`), so a
+single `git pull` in Skill-Collection updates every tool immediately.
 
 Safety guarantees:
   - Never deletes or overwrites existing plain copied skill folders unless
@@ -15,14 +15,16 @@ Safety guarantees:
   - Tool-specific skills (`dsh-session-bulk-delete`) are excluded by default
     unless `--include-all` or `--only` is specified.
   - When `--sync-work-style-rule` is enabled, `work-style-task-execution` is
-    synced into global always-on rule files and skipped from `skills/` mounting
-    to avoid loading the same content twice (override with `--include-work-style-skill`).
+    synced into global always-on rule files and skipped/backed-up from `skills/`
+    mounting to avoid loading the same content twice (override with
+    `--include-work-style-skill`).
   - `--prune` removes ONLY dangling links/junctions inside target `skills/` whose
-    target lies under this repo's `skills/` directory.
+    target lies under this repo's `skills/` directory (including moved Skill-Collection paths).
+  - Uses `os.path.normcase` so case-sensitive filesystems on Linux/macOS are respected.
   - Supports `--dry-run` for 100% read-only inspection.
 
 Note: NTFS junctions store absolute paths; if you move this repository, re-run
-this script (with `--prune` if needed) to refresh all mounts.
+this script with `--prune` to refresh all mounts.
 
 Usage:
   py scripts/sync_local.py --dry-run
@@ -42,6 +44,7 @@ from pathlib import Path
 
 DEFAULT_EXCLUDES = {"dsh-session-bulk-delete"}
 WORK_STYLE_SKILL = "work-style-task-execution"
+MOVED_REPO_MARKER_RE = re.compile(r"[/\\]skill-collection[/\\]skills[/\\][^/\\]+$", re.I)
 
 RULE_BEGIN = "<!-- BEGIN: Skill-Collection/work-style-task-execution -->"
 RULE_END = "<!-- END: Skill-Collection/work-style-task-execution -->"
@@ -94,11 +97,6 @@ def get_tool_targets(home: Path):
             "skills_dir": home / ".gemini" / "config" / "skills",
             "rule_file": home / ".gemini" / "GEMINI.md",
         },
-        "claude": {
-            "detect": home / ".claude",
-            "skills_dir": home / ".claude" / "skills",
-            "rule_file": home / ".claude" / "CLAUDE.md",
-        },
         "codex": {
             "detect": home / ".codex",
             "skills_dir": home / ".codex" / "skills",
@@ -149,16 +147,21 @@ def sync_rule_file(rule_file: Path, rule_body: str, dry_run: bool) -> str:
     return f"APPENDED `{rule_file}`"
 
 
-def points_into_repo_skills(link_path: Path, skills_root: Path) -> bool:
-    """Return True if link_path resolves under skills_root (works for dangling links too)."""
+def points_into_repo_skills(link_path: Path, skills_root: Path, allow_moved_repo: bool = False) -> bool:
+    """Return True if link_path resolves under skills_root (or a moved Skill-Collection/skills path when dangling)."""
     try:
-        raw_target = os.path.realpath(str(link_path))
-        root_real = os.path.realpath(str(skills_root))
-        if os.name == "nt":
-            raw_target = raw_target.lower()
-            root_real = root_real.lower()
-        return os.path.commonpath([raw_target, root_real]) == root_real and raw_target != root_real
-    except (OSError, ValueError):
+        resolved = os.path.realpath(str(link_path))
+        raw_target = os.path.normcase(resolved)
+        root_real = os.path.normcase(os.path.realpath(str(skills_root)))
+        try:
+            if os.path.commonpath([raw_target, root_real]) == root_real and raw_target != root_real:
+                return True
+        except ValueError:
+            pass
+        if allow_moved_repo and resolved != os.path.abspath(str(link_path)):
+            return bool(MOVED_REPO_MARKER_RE.search(resolved))
+        return False
+    except OSError:
         return False
 
 
@@ -172,7 +175,7 @@ def main():
     parser.add_argument(
         "--tools",
         default="",
-        help="Comma-separated tools (antigravity,claude,codex,codebuddy,workbuddy). Default: auto-detect installed tools.",
+        help="Comma-separated tools (antigravity,codex,codebuddy,workbuddy). Default: auto-detect installed tools.",
     )
     parser.add_argument("--mode", choices=["link", "copy"], default="link", help="Mount via junction/symlink (default) or copy")
     parser.add_argument("--only", default="", help="Comma-separated skill names to include exclusively")
@@ -186,7 +189,7 @@ def main():
     parser.add_argument(
         "--sync-work-style-rule",
         action="store_true",
-        help="Sync work-style-task-execution into global always-on GEMINI.md / CLAUDE.md / AGENTS.md (skips double-mounting it in skills/ for those tools)",
+        help="Sync work-style-task-execution into global always-on GEMINI.md / AGENTS.md (skips double-mounting it in skills/ for those tools)",
     )
     parser.add_argument(
         "--include-work-style-skill",
@@ -262,23 +265,31 @@ def main():
         for sname in selected_skills:
             if sname == WORK_STYLE_SKILL and skip_ws_for_tool:
                 dst_ws = sdir / sname
-                if is_reparse_or_link(dst_ws) and points_into_repo_skills(dst_ws, skills_root):
+                if is_reparse_or_link(dst_ws) and points_into_repo_skills(dst_ws, skills_root, allow_moved_repo=True):
                     if args.dry_run:
                         print(f"- `{sname}`: WOULD UNLINK (synced via global rule `{cfg['rule_file'].name}`)")
                     else:
                         remove_link_only(dst_ws)
                         print(f"- `{sname}`: UNLINKED (synced via global rule `{cfg['rule_file'].name}`)")
+                elif dst_ws.exists() and not is_reparse_or_link(dst_ws) and args.replace_copies:
+                    bkp_ws = backup_root / sname
+                    if args.dry_run:
+                        print(f"- `{sname}`: WOULD BACK UP plain copy to `{bkp_ws}` (synced via `{cfg['rule_file'].name}`)")
+                    else:
+                        bkp_ws.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.move(str(dst_ws), str(bkp_ws))
+                        print(f"- `{sname}`: BACKED UP plain copy to `{bkp_ws}` (synced via `{cfg['rule_file'].name}`)")
                 else:
                     print(f"- `{sname}`: SKIP (synced via global rule `{cfg['rule_file'].name}`; avoids double-loading)")
                 continue
 
             src = skills_root / sname
             dst = sdir / sname
-            src_real = os.path.realpath(str(src)).lower()
+            src_real = os.path.normcase(os.path.realpath(str(src)))
 
             if dst.exists() or is_reparse_or_link(dst):
                 if is_reparse_or_link(dst):
-                    dst_real = os.path.realpath(str(dst)).lower()
+                    dst_real = os.path.normcase(os.path.realpath(str(dst)))
                     if dst_real == src_real and args.mode == "link":
                         print(f"- `{sname}`: OK (already linked)")
                         continue
@@ -315,7 +326,7 @@ def main():
                     continue
                 if child.exists():
                     continue
-                if not points_into_repo_skills(child, skills_root):
+                if not points_into_repo_skills(child, skills_root, allow_moved_repo=True):
                     continue
                 if args.dry_run:
                     print(f"- `{child.name}`: WOULD PRUNE (dangling link into repo)")

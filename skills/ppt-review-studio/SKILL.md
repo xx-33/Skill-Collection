@@ -7,6 +7,7 @@ description: >-
   多页 PPT。使用 `python-pptx` 构建高留白幻灯片，渲染真实页面图片自检，并生成单文件可交互
   HTML 预览与批注台，支持翻页、查看演讲备注、逐页批注并一键复制结构化修改指令。不适用于
   无需视觉审阅的单处文字微调。
+  Keywords: PowerPoint deck, pptx generation, python-pptx, slide rendering review, speaker notes annotation.
 ---
 
 # PPT 审阅工作室（构建 → 渲染 → 视觉自检 → 交互批注）
